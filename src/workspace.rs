@@ -2,7 +2,7 @@
 //! and Linux the tab bar starts with the application menu button.
 
 use gpui::{
-    Context, Entity, Focusable, MouseButton, Pixels, SharedString, Subscription, Window, actions, div,
+    Action, Context, Entity, Focusable, MouseButton, Pixels, SharedString, Subscription, Window, actions, div,
     prelude::*, px,
 };
 
@@ -11,7 +11,12 @@ use crate::settings::Settings;
 use crate::theme::UiColors;
 use crate::view::{TerminalEvent, TerminalView};
 
-actions!(workspace, [NewTab, CloseTab, NextTab, PreviousTab]);
+actions!(workspace, [NewTab, CloseTab, NextTab, PreviousTab, ActivateLastTab]);
+
+/// Activate the tab at this index; ignored past the last tab.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = workspace, no_json)]
+pub struct ActivateTab(pub usize);
 
 const TAB_BAR_HEIGHT: Pixels = px(32.);
 const TAB_MAX_WIDTH: Pixels = px(220.);
@@ -46,8 +51,10 @@ impl Workspace {
         workspace
     }
 
+    /// Open a tab in the active tab's working directory.
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| TerminalView::new(window, cx));
+        let cwd = self.tabs.get(self.active).and_then(|tab| tab.view.read(cx).cwd());
+        let view = cx.new(|cx| TerminalView::new(cwd.as_deref(), window, cx));
         let subscription = cx.subscribe_in(&view, window, Self::terminal_event);
         self.tabs.push(Tab {
             view,
@@ -217,6 +224,14 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &PreviousTab, window, cx| {
                 workspace.cycle(false, window, cx)
+            }))
+            .on_action(cx.listener(|workspace, &ActivateTab(ix): &ActivateTab, window, cx| {
+                if ix < workspace.tabs.len() {
+                    workspace.activate(ix, window, cx)
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &ActivateLastTab, window, cx| {
+                workspace.activate(workspace.tabs.len() - 1, window, cx)
             }))
             .child(self.render_tab_bar(colors, cx))
             .child(

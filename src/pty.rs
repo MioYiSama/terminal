@@ -4,7 +4,7 @@
 
 use std::io::{self, Read, Write};
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -114,10 +114,12 @@ fn describes_another_terminal(name: &str) -> bool {
 }
 
 impl Pty {
-    /// Spawn `program`, or the user's default shell if `None`. Output and
-    /// exit notifications arrive on the returned channel.
+    /// Spawn `program`, or the user's default shell if `None`, in `cwd` if
+    /// it is a directory, else in the home directory. Output and exit
+    /// notifications arrive on the returned channel.
     pub fn spawn(
         program: Option<&str>,
+        cwd: Option<&Path>,
         cols: u16,
         rows: u16,
         cell_width: u16,
@@ -144,8 +146,12 @@ impl Pty {
         if cfg!(windows) && std::env::var_os("POWERSHELL_UPDATECHECK").is_none() {
             cmd.env("POWERSHELL_UPDATECHECK", "Off");
         }
-        if let Some(home) = dirs::home_dir().filter(|home| home.is_dir()) {
-            cmd.cwd(home);
+        let cwd = cwd
+            .filter(|dir| dir.is_dir())
+            .map(Path::to_path_buf)
+            .or_else(|| dirs::home_dir().filter(|home| home.is_dir()));
+        if let Some(cwd) = cwd {
+            cmd.cwd(cwd);
         }
 
         let shell = ShellKind::of(&cmd.program());

@@ -3,6 +3,7 @@
 
 use std::mem;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
@@ -124,7 +125,8 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// A terminal running the shell in `cwd`, or the home directory.
+    pub fn new(cwd: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (cols, rows) = (80, 24);
         let mut terminal = Terminal::new(cols, rows);
         let settings = Settings::get(cx);
@@ -132,7 +134,7 @@ impl TerminalView {
         let font_size = settings.font_size();
         terminal.set_colors(&theme::terminal_colors(settings.flavor(window.appearance())));
 
-        let (pty, events) = match Pty::spawn(settings.shell(), cols, rows, 8, 16) {
+        let (pty, events) = match Pty::spawn(settings.shell(), cwd, cols, rows, 8, 16) {
             Ok((pty, events)) => (Some(pty), Some(events)),
             Err(err) => {
                 terminal.vt_write(format!("\x1b[31mfailed to start shell: {err}\x1b[0m\r\n").as_bytes());
@@ -237,6 +239,15 @@ impl TerminalView {
     /// Title set by the program, or empty.
     pub fn title(&self) -> &SharedString {
         &self.title
+    }
+
+    /// The working directory here: the foreground program's, else the one
+    /// the shell last reported (the only source on Windows).
+    pub fn cwd(&self) -> Option<PathBuf> {
+        self.pty
+            .as_ref()
+            .and_then(Pty::foreground_cwd)
+            .or_else(|| self.terminal.pwd())
     }
 
     /// The scrollbar thumb's slot as of the last frame, and whether it is

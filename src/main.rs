@@ -37,7 +37,7 @@ use settings_view::SettingsView;
 use view::{
     Copy, DecreaseFontSize, IncreaseFontSize, KEY_CONTEXT, Paste, ResetFontSize, SelectAll,
 };
-use workspace::{CloseTab, NewTab, NextTab, PreviousTab, Workspace};
+use workspace::{ActivateLastTab, ActivateTab, CloseTab, NewTab, NextTab, PreviousTab, Workspace};
 
 actions!(app, [About, OpenSettings, NewWindow, Quit]);
 
@@ -62,6 +62,16 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new("cmd-{", PreviousTab, None),
             KeyBinding::new("ctrl-tab", NextTab, None),
             KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+            // 1–8 pick that tab and 9 the last one, as in browsers.
+            KeyBinding::new("cmd-1", ActivateTab(0), None),
+            KeyBinding::new("cmd-2", ActivateTab(1), None),
+            KeyBinding::new("cmd-3", ActivateTab(2), None),
+            KeyBinding::new("cmd-4", ActivateTab(3), None),
+            KeyBinding::new("cmd-5", ActivateTab(4), None),
+            KeyBinding::new("cmd-6", ActivateTab(5), None),
+            KeyBinding::new("cmd-7", ActivateTab(6), None),
+            KeyBinding::new("cmd-8", ActivateTab(7), None),
+            KeyBinding::new("cmd-9", ActivateLastTab, None),
             KeyBinding::new("cmd-q", Quit, None),
         ]);
     } else {
@@ -84,6 +94,15 @@ fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
             KeyBinding::new("ctrl-pagedown", NextTab, None),
             KeyBinding::new("ctrl-pageup", PreviousTab, None),
+            KeyBinding::new("ctrl-1", ActivateTab(0), None),
+            KeyBinding::new("ctrl-2", ActivateTab(1), None),
+            KeyBinding::new("ctrl-3", ActivateTab(2), None),
+            KeyBinding::new("ctrl-4", ActivateTab(3), None),
+            KeyBinding::new("ctrl-5", ActivateTab(4), None),
+            KeyBinding::new("ctrl-6", ActivateTab(5), None),
+            KeyBinding::new("ctrl-7", ActivateTab(6), None),
+            KeyBinding::new("ctrl-8", ActivateTab(7), None),
+            KeyBinding::new("ctrl-9", ActivateLastTab, None),
         ]);
     }
 }

@@ -4,7 +4,8 @@
 //! No libghostty handle or struct is part of this module's public API.
 
 use core::ffi::c_void;
-use core::{mem, ptr, slice};
+use core::{mem, ptr, slice, str};
+use std::path::PathBuf;
 
 use ghostty_sys::*;
 
@@ -280,6 +281,25 @@ impl Terminal {
         Some(String::from_utf8_lossy(bytes).into_owned())
     }
 
+    /// The working directory the shell last reported (OSC 7, OSC 9;9 or
+    /// OSC 1337 CurrentDir), if any. The host of a `file://` URI is not
+    /// checked: over SSH this can be a remote path.
+    pub fn pwd(&self) -> Option<PathBuf> {
+        let mut pwd = GhosttyString::default();
+        let result = unsafe {
+            ghostty_terminal_get(
+                self.raw,
+                GHOSTTY_TERMINAL_DATA_PWD,
+                &mut pwd as *mut _ as *mut c_void,
+            )
+        };
+        if result != GHOSTTY_SUCCESS || pwd.ptr.is_null() {
+            return None;
+        }
+        let bytes = unsafe { slice::from_raw_parts(pwd.ptr, pwd.len) };
+        parse_pwd(str::from_utf8(bytes).ok()?)
+    }
+
     pub fn set_colors(&mut self, colors: &TerminalColors) {
         let foreground = GhosttyColorRgb::from(colors.foreground);
         let background = GhosttyColorRgb::from(colors.background);
@@ -496,9 +516,67 @@ impl Drop for Terminal {
     }
 }
 
+/// The path in a reported working directory: a `file://host/path` URI
+/// (percent-encoded, `file:///C:/…` for Windows drives) or a bare path.
+fn parse_pwd(pwd: &str) -> Option<PathBuf> {
+    let Some(uri) = pwd.strip_prefix("file://") else {
+        return (!pwd.is_empty()).then(|| PathBuf::from(pwd));
+    };
+    let path = percent_decode(&uri[uri.find('/')?..])?;
+    let path = match path.strip_prefix('/') {
+        Some(drive) if drive.as_bytes().get(1) == Some(&b':') => drive,
+        _ => &path,
+    };
+    Some(PathBuf::from(path))
+}
+
+/// `%XX` escapes decoded; malformed ones stay as they are.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| u8::from_str_radix(str::from_utf8(hex).ok()?, 16).ok());
+        match escaped {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pwd_accepts_file_uris_and_bare_paths() {
+        let pwd = |text: &str| parse_pwd(text).map(|path| path.to_string_lossy().into_owned());
+        assert_eq!(pwd("file://host/tmp/a%20b/%E6%96%87"), Some("/tmp/a b/文".into()));
+        assert_eq!(pwd("file:///tmp/100%"), Some("/tmp/100%".into()));
+        assert_eq!(pwd("file:///C:/Users/me"), Some("C:/Users/me".into()));
+        assert_eq!(pwd(r"C:\Users\me"), Some(r"C:\Users\me".into()));
+        assert_eq!(pwd("file://host"), None);
+        assert_eq!(pwd(""), None);
+    }
+
+    #[test]
+    fn pwd_follows_osc_7() {
+        let mut terminal = Terminal::new(80, 24);
+        assert_eq!(terminal.pwd(), None);
+        terminal.vt_write(b"\x1b]7;file://host/tmp/a%20b\x07");
+        assert_eq!(terminal.pwd(), Some(PathBuf::from("/tmp/a b")));
+    }
 
     #[test]
     fn scrollback_keeps_thousands_of_rows() {
