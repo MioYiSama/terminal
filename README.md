@@ -11,5 +11,6 @@ A **cross-platform** terminal built on [`libghostty-vt`](https://lib.ghostty.org
 - Font customization
 - Kitty image & image paste
 - Link highlight & open link
+- Mouse reporting (incl. horizontal wheel), pointer shapes (OSC 22) & selection autoscroll
 - Scrollbar & large buffer (~500MB)
 - Switch `pwsh/powershell/cmd` on Windows

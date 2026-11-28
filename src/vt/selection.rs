@@ -30,6 +30,7 @@ pub(super) struct Gesture {
     press: GhosttySelectionGestureEvent,
     drag: GhosttySelectionGestureEvent,
     release: GhosttySelectionGestureEvent,
+    autoscroll: GhosttySelectionGestureEvent,
 }
 
 impl Gesture {
@@ -60,6 +61,7 @@ impl Gesture {
             press,
             drag: new_event(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG),
             release: new_event(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE),
+            autoscroll: new_event(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK),
         }
     }
 
@@ -73,6 +75,7 @@ impl Gesture {
             ghostty_selection_gesture_event_free(self.press);
             ghostty_selection_gesture_event_free(self.drag);
             ghostty_selection_gesture_event_free(self.release);
+            ghostty_selection_gesture_event_free(self.autoscroll);
             ghostty_selection_gesture_free(self.gesture, terminal);
         }
     }
@@ -86,6 +89,31 @@ fn set_option<T>(
     unsafe {
         ghostty_selection_gesture_event_set(event, option, value as *const T as *const c_void)
     };
+}
+
+/// Set the options drags and autoscroll ticks share.
+fn set_drag_options(
+    event: GhosttySelectionGestureEvent,
+    surface: SurfaceSize,
+    columns: u16,
+    rectangle: bool,
+) {
+    let geometry = GhosttySelectionGestureGeometry {
+        columns: columns as u32,
+        cell_width: surface.cell_width,
+        padding_left: surface.padding,
+        screen_height: surface.height,
+    };
+    set_option(
+        event,
+        GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY,
+        &geometry,
+    );
+    set_option(
+        event,
+        GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE,
+        &rectangle,
+    );
 }
 
 impl Terminal {
@@ -137,7 +165,9 @@ impl Terminal {
     }
 
     /// Mouse drag with the button held; `rectangle` selects a block.
-    /// Returns whether the selection changed.
+    /// Returns whether the selection changed. Dragging to the surface's top
+    /// or bottom edge or past it starts autoscrolling (see
+    /// [`Self::selection_autoscroll`]).
     pub fn selection_drag(
         &mut self,
         point: &GesturePoint,
@@ -149,22 +179,51 @@ impl Terminal {
         if !self.set_gesture_point(event, point) {
             return false;
         }
-        let geometry = GhosttySelectionGestureGeometry {
-            columns: columns as u32,
-            cell_width: surface.cell_width,
-            padding_left: surface.padding,
-            screen_height: surface.height,
+        set_drag_options(event, surface, columns, rectangle);
+        let Some(selection) = self.run_gesture(event) else {
+            return false;
         };
-        set_option(
-            event,
-            GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY,
-            &geometry,
-        );
-        set_option(
-            event,
-            GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE,
-            &rectangle,
-        );
+        self.set_selection(Some(&selection));
+        true
+    }
+
+    /// Whether the selection drag is at an edge and wants
+    /// [`Self::selection_autoscroll_tick`] called periodically.
+    pub fn selection_autoscroll(&self) -> bool {
+        let mut direction: GhosttySelectionGestureAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE;
+        let result = unsafe {
+            ghostty_selection_gesture_get(
+                self.gesture.gesture,
+                self.raw,
+                GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL,
+                &mut direction as *mut _ as *mut c_void,
+            )
+        };
+        result == GHOSTTY_SUCCESS && direction != GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
+    }
+
+    /// Scroll the viewport one row toward the edge the drag is at and
+    /// extend the selection to the pointer, still at `point`. Returns
+    /// whether the selection changed.
+    pub fn selection_autoscroll_tick(
+        &mut self,
+        point: &GesturePoint,
+        surface: SurfaceSize,
+        columns: u16,
+        rectangle: bool,
+    ) -> bool {
+        let event = self.gesture.autoscroll;
+        let viewport = GhosttyPointCoordinate {
+            x: point.col,
+            y: point.row as u32,
+        };
+        set_option(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT, &viewport);
+        let position = GhosttySurfacePosition {
+            x: point.x as f64,
+            y: point.y as f64,
+        };
+        set_option(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position);
+        set_drag_options(event, surface, columns, rectangle);
         let Some(selection) = self.run_gesture(event) else {
             return false;
         };

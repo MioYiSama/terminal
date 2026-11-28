@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, Font, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    Focusable, Font, KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, PromptLevel, Render, RenderImage, ScrollDelta,
     ScrollEvent, SharedString, Subscription, Task, UTF16Selection, Window, actions, div, font,
     prelude::*, px, size,
@@ -53,6 +53,9 @@ const MODE_ALTERNATE_SCROLL: u16 = 1007;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(8);
 /// Most pty output applied in one update.
 const MAX_OUTPUT_BATCH: usize = 1024 * 1024;
+/// Time between rows scrolled while a selection drag is at the top or
+/// bottom edge, as in Ghostty.
+const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(15);
 /// Mouse buttons the view listens to, for presses and releases alike.
 const MOUSE_BUTTONS: [MouseButton; 5] = [
     MouseButton::Left,
@@ -95,11 +98,16 @@ pub struct TerminalView {
     /// text it types can be reported as that key when the program wants
     /// every key as an escape code (Kitty keyboard protocol).
     typed_key: Option<KeyDownEvent>,
-    /// Fractional scroll lines carried between wheel events.
-    scroll_remainder: f32,
+    /// Fractional scroll columns and lines carried between wheel events.
+    scroll_remainder: Point<f32>,
     /// Button currently reported to the program via mouse tracking.
     reported_button: Option<vt::MouseButton>,
     selecting: bool,
+    /// Scrolls the viewport while a selection drag is at the top or bottom
+    /// edge.
+    autoscroll: Option<Task<()>>,
+    /// Modifiers last seen with keyboard or pointer input.
+    modifiers: Modifiers,
     /// Scroll position as of the last frame.
     scrollbar: Scrollbar,
     /// While dragging the scrollbar thumb: the pointer's distance from the
@@ -201,9 +209,11 @@ impl TerminalView {
             layout: None,
             composition: Composition::default(),
             typed_key: None,
-            scroll_remainder: 0.,
+            scroll_remainder: Point::default(),
             reported_button: None,
             selecting: false,
+            autoscroll: None,
+            modifiers: Modifiers::default(),
             scrollbar: Scrollbar::default(),
             scrollbar_drag: None,
             scrollbar_hovered: false,
@@ -337,7 +347,34 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_link_modifier(event.modifiers.secondary(cx), cx);
+        self.set_modifiers(event.modifiers, cx);
+    }
+
+    /// Track held modifiers, which pick the pointer shape and whether links
+    /// are found in the text.
+    fn set_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let style = self.pointer_style();
+        self.modifiers = modifiers;
+        if self.pointer_style() != style {
+            cx.notify();
+        }
+        self.set_link_modifier(modifiers.secondary(cx), cx);
+    }
+
+    /// The pointer over the terminal, like Ghostty's: an I-beam while
+    /// Shift selects over a program that tracks the mouse, a crosshair while
+    /// Alt would select a rectangle, else the shape the program asked for.
+    fn pointer_style(&self) -> CursorStyle {
+        let m = &self.modifiers;
+        if m.shift || !self.terminal.mouse_tracking() {
+            if m.alt {
+                return CursorStyle::Crosshair;
+            }
+            if m.shift {
+                return CursorStyle::IBeam;
+            }
+        }
+        keys::cursor_style(self.terminal.mouse_shape())
     }
 
     fn set_link_modifier(&mut self, held: bool, cx: &mut Context<Self>) {
@@ -688,7 +725,7 @@ impl TerminalView {
     pub fn mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = self.layout else { return };
         self.pointer = Some(event.position);
-        self.set_link_modifier(event.modifiers.secondary(cx), cx);
+        self.set_modifiers(event.modifiers, cx);
         if let Some(grab) = self.scrollbar_drag {
             let offset = layout.scrollbar_offset_at(self.scrollbar, event.position.y - grab);
             self.terminal.scroll_to_row(offset);
@@ -724,6 +761,52 @@ impl TerminalView {
         {
             cx.notify();
         }
+        self.update_autoscroll(cx);
+    }
+
+    /// Start or stop scrolling the viewport as the selection drag reaches
+    /// or leaves the top or bottom edge.
+    fn update_autoscroll(&mut self, cx: &mut Context<Self>) {
+        if !self.terminal.selection_autoscroll() {
+            self.autoscroll = None;
+            return;
+        }
+        if self.autoscroll.is_some() {
+            return;
+        }
+        self.autoscroll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AUTOSCROLL_INTERVAL).await;
+                let scrolling = this.update(cx, |view, cx| view.autoscroll_tick(cx));
+                if !scrolling.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Scroll one row and extend the selection to the pointer. Returns
+    /// whether to keep going.
+    fn autoscroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let scrolling = match (self.layout, self.pointer) {
+            (Some(layout), Some(pointer)) if self.selecting => {
+                let point = layout.gesture_point(pointer);
+                self.terminal.selection_autoscroll_tick(
+                    &point,
+                    layout.surface_size(),
+                    layout.cols,
+                    self.modifiers.alt,
+                );
+                // The viewport moved even if the selection did not.
+                cx.notify();
+                self.terminal.selection_autoscroll()
+            }
+            _ => false,
+        };
+        if !scrolling {
+            self.autoscroll = None;
+        }
+        scrolling
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -739,6 +822,7 @@ impl TerminalView {
         }
         if self.selecting && event.button == MouseButton::Left {
             self.selecting = false;
+            self.autoscroll = None;
             let point = self.layout.map(|layout| layout.gesture_point(event.position));
             self.terminal.selection_release(point.as_ref());
             cx.notify();
@@ -747,30 +831,37 @@ impl TerminalView {
 
     fn scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = self.layout else { return };
-        let delta = match event.delta {
-            ScrollDelta::Pixels(delta) => f32::from(delta.y) / f32::from(layout.line_height),
-            ScrollDelta::Lines(delta) => delta.y,
+        let (columns, lines) = match event.delta {
+            ScrollDelta::Pixels(delta) => (
+                f32::from(delta.x) / f32::from(layout.cell_width),
+                f32::from(delta.y) / f32::from(layout.line_height),
+            ),
+            ScrollDelta::Lines(delta) => (delta.x, delta.y),
         };
-        self.scroll_remainder += delta;
-        let lines = self.scroll_remainder.trunc();
-        self.scroll_remainder -= lines;
-        if lines == 0. {
-            return;
-        }
-        let count = lines.abs() as usize;
-        // Positive deltas scroll toward older content (wheel up).
-        let up = lines > 0.;
+        // Positive deltas scroll toward older content (wheel up) and left.
+        let columns = whole_steps(&mut self.scroll_remainder.x, columns);
+        let lines = whole_steps(&mut self.scroll_remainder.y, lines);
 
         if self.reports_mouse(event.modifiers.shift) {
-            let button = if up {
-                vt::MouseButton::Four
-            } else {
-                vt::MouseButton::Five
-            };
-            for _ in 0..count {
-                self.report_mouse(MouseAction::Press, Some(button), event.position, &event.modifiers);
+            let wheel = [
+                (lines, vt::MouseButton::Four, vt::MouseButton::Five),
+                (columns, vt::MouseButton::Six, vt::MouseButton::Seven),
+            ];
+            for (steps, positive, negative) in wheel {
+                let button = if steps > 0 { positive } else { negative };
+                for _ in 0..steps.unsigned_abs() {
+                    self.report_mouse(MouseAction::Press, Some(button), event.position, &event.modifiers);
+                }
             }
-        } else if self.terminal.alternate_screen() && self.terminal.dec_mode(MODE_ALTERNATE_SCROLL)
+            return;
+        }
+        // Without mouse reporting there is nothing to scroll sideways.
+        if lines == 0 {
+            return;
+        }
+        let count = lines.unsigned_abs() as usize;
+        let up = lines > 0;
+        if self.terminal.alternate_screen() && self.terminal.dec_mode(MODE_ALTERNATE_SCROLL)
         {
             // Full-screen programs without mouse support (less, man) get
             // arrow keys instead.
@@ -928,7 +1019,7 @@ impl Render for TerminalView {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
-            .cursor(CursorStyle::IBeam)
+            .cursor(self.pointer_style())
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
@@ -954,6 +1045,14 @@ impl Render for TerminalView {
         }
         root.child(TerminalElement::new(cx.entity()))
     }
+}
+
+/// Add `delta` to the fractional `remainder` and take out its whole steps.
+fn whole_steps(remainder: &mut f32, delta: f32) -> i32 {
+    *remainder += delta;
+    let steps = remainder.trunc();
+    *remainder -= steps;
+    steps as i32
 }
 
 /// Go to the back of the executor's queue once, so pending frames and input

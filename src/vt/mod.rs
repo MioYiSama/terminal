@@ -366,6 +366,20 @@ impl Terminal {
             .unwrap_or(false)
     }
 
+    /// The pointer shape the program asked for (OSC 22). While a program
+    /// tracks the mouse without asking for one it is the arrow: Ghostty
+    /// switches to it when tracking starts, libghostty leaves that to hosts.
+    pub fn mouse_shape(&self) -> GhosttyMouseShape {
+        let shape = self
+            .get::<GhosttyMouseShape>(GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE)
+            .unwrap_or(GHOSTTY_MOUSE_SHAPE_TEXT);
+        if shape == GHOSTTY_MOUSE_SHAPE_TEXT && self.mouse_tracking() {
+            GHOSTTY_MOUSE_SHAPE_DEFAULT
+        } else {
+            shape
+        }
+    }
+
     pub fn alternate_screen(&self) -> bool {
         self.get::<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN)
             == Some(GHOSTTY_TERMINAL_SCREEN_ALTERNATE)
@@ -576,6 +590,46 @@ mod tests {
         assert_eq!(terminal.pwd(), None);
         terminal.vt_write(b"\x1b]7;file://host/tmp/a%20b\x07");
         assert_eq!(terminal.pwd(), Some(PathBuf::from("/tmp/a b")));
+    }
+
+    #[test]
+    fn mouse_shape_follows_tracking_and_osc_22() {
+        let mut terminal = Terminal::new(80, 24);
+        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_TEXT);
+        terminal.vt_write(b"\x1b[?1000h");
+        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_DEFAULT);
+        terminal.vt_write(b"\x1b]22;pointer\x1b\\");
+        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_POINTER);
+        terminal.vt_write(b"\x1b]22;\x1b\\\x1b[?1000l");
+        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_TEXT);
+    }
+
+    #[test]
+    fn selection_drag_past_top_autoscrolls_into_history() {
+        let mut terminal = Terminal::new(80, 24);
+        for i in 0..100 {
+            terminal.vt_write(format!("line {i}\r\n").as_bytes());
+        }
+        let surface = SurfaceSize {
+            width: 640,
+            height: 384,
+            cell_width: 8,
+            cell_height: 16,
+            padding: 0,
+        };
+        let at = |row: u16, y: f32| GesturePoint { col: 0, row, x: 0., y };
+        terminal.selection_press(&at(10, 168.), surface, 0);
+        terminal.selection_drag(&at(5, 88.), surface, 80, false);
+        assert!(!terminal.selection_autoscroll());
+
+        let offset = terminal.scrollbar().offset;
+        terminal.selection_drag(&at(0, -20.), surface, 80, false);
+        assert!(terminal.selection_autoscroll());
+        assert!(terminal.selection_autoscroll_tick(&at(0, -20.), surface, 80, false));
+        assert_eq!(terminal.scrollbar().offset, offset - 1);
+
+        terminal.selection_release(None);
+        assert!(!terminal.selection_autoscroll());
     }
 
     #[test]

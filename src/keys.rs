@@ -1,7 +1,8 @@
-//! Translate GPUI keyboard and mouse input into libghostty's vocabulary.
+//! Translate GPUI keyboard and mouse input into libghostty's vocabulary,
+//! and libghostty's pointer shapes into GPUI's.
 
 use ghostty_sys::*;
-use gpui::{Keystroke, Modifiers, NavigationDirection};
+use gpui::{CursorStyle, Keystroke, Modifiers, NavigationDirection};
 
 use crate::vt::{KeyAction, KeyInput, MouseButton};
 
@@ -249,6 +250,42 @@ pub fn arrow(up: bool) -> KeyInput<'static> {
         mods: 0,
         text: "",
         unshifted: None,
+    }
+}
+
+/// The platform pointer for a terminal pointer shape (W3C cursor names).
+/// Shapes without a counterpart fall back to the arrow.
+pub fn cursor_style(shape: GhosttyMouseShape) -> CursorStyle {
+    match shape {
+        GHOSTTY_MOUSE_SHAPE_TEXT => CursorStyle::IBeam,
+        GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT => CursorStyle::IBeamCursorForVerticalLayout,
+        GHOSTTY_MOUSE_SHAPE_POINTER => CursorStyle::PointingHand,
+        GHOSTTY_MOUSE_SHAPE_CONTEXT_MENU => CursorStyle::ContextualMenu,
+        GHOSTTY_MOUSE_SHAPE_CELL | GHOSTTY_MOUSE_SHAPE_CROSSHAIR => CursorStyle::Crosshair,
+        GHOSTTY_MOUSE_SHAPE_ALIAS => CursorStyle::DragLink,
+        GHOSTTY_MOUSE_SHAPE_COPY => CursorStyle::DragCopy,
+        GHOSTTY_MOUSE_SHAPE_NO_DROP | GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED => {
+            CursorStyle::OperationNotAllowed
+        }
+        GHOSTTY_MOUSE_SHAPE_GRAB => CursorStyle::OpenHand,
+        GHOSTTY_MOUSE_SHAPE_GRABBING | GHOSTTY_MOUSE_SHAPE_MOVE | GHOSTTY_MOUSE_SHAPE_ALL_SCROLL => {
+            CursorStyle::ClosedHand
+        }
+        GHOSTTY_MOUSE_SHAPE_COL_RESIZE => CursorStyle::ResizeColumn,
+        GHOSTTY_MOUSE_SHAPE_ROW_RESIZE => CursorStyle::ResizeRow,
+        GHOSTTY_MOUSE_SHAPE_W_RESIZE => CursorStyle::ResizeLeft,
+        GHOSTTY_MOUSE_SHAPE_E_RESIZE => CursorStyle::ResizeRight,
+        GHOSTTY_MOUSE_SHAPE_EW_RESIZE => CursorStyle::ResizeLeftRight,
+        GHOSTTY_MOUSE_SHAPE_N_RESIZE => CursorStyle::ResizeUp,
+        GHOSTTY_MOUSE_SHAPE_S_RESIZE => CursorStyle::ResizeDown,
+        GHOSTTY_MOUSE_SHAPE_NS_RESIZE => CursorStyle::ResizeUpDown,
+        GHOSTTY_MOUSE_SHAPE_NW_RESIZE | GHOSTTY_MOUSE_SHAPE_SE_RESIZE | GHOSTTY_MOUSE_SHAPE_NWSE_RESIZE => {
+            CursorStyle::ResizeUpLeftDownRight
+        }
+        GHOSTTY_MOUSE_SHAPE_NE_RESIZE | GHOSTTY_MOUSE_SHAPE_SW_RESIZE | GHOSTTY_MOUSE_SHAPE_NESW_RESIZE => {
+            CursorStyle::ResizeUpRightDownLeft
+        }
+        _ => CursorStyle::Arrow,
     }
 }
 

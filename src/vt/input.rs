@@ -41,9 +41,9 @@ impl MouseAction {
     }
 }
 
-/// Mouse buttons as the terminal numbers them. `Four` and `Five` are the
-/// wheel; `Eight` and `Nine` are the back and forward side buttons, as X11
-/// and xterm number them.
+/// Mouse buttons as the terminal numbers them. `Four` to `Seven` are wheel
+/// steps up, down, left and right; `Eight` and `Nine` are the back and
+/// forward side buttons, as X11 and xterm number them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -51,6 +51,8 @@ pub enum MouseButton {
     Middle,
     Four,
     Five,
+    Six,
+    Seven,
     Eight,
     Nine,
 }
@@ -63,6 +65,8 @@ impl MouseButton {
             Self::Middle => GHOSTTY_MOUSE_BUTTON_MIDDLE,
             Self::Four => GHOSTTY_MOUSE_BUTTON_FOUR,
             Self::Five => GHOSTTY_MOUSE_BUTTON_FIVE,
+            Self::Six => GHOSTTY_MOUSE_BUTTON_SIX,
+            Self::Seven => GHOSTTY_MOUSE_BUTTON_SEVEN,
             Self::Eight => GHOSTTY_MOUSE_BUTTON_EIGHT,
             Self::Nine => GHOSTTY_MOUSE_BUTTON_NINE,
         }
