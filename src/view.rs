@@ -133,8 +133,10 @@ pub struct TerminalView {
 }
 
 impl TerminalView {
-    /// A terminal running the shell in `cwd`, or the home directory.
-    pub fn new(cwd: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// A terminal running the shell in `cwd`, or the home directory. If
+    /// `run` is given, the shell runs that file as if typed at its prompt,
+    /// so its output stays on screen after it ends.
+    pub fn new(cwd: Option<&Path>, run: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (cols, rows) = (80, 24);
         let mut terminal = Terminal::new(cols, rows);
         let settings = Settings::get(cx);
@@ -149,6 +151,12 @@ impl TerminalView {
                 (None, None)
             }
         };
+        if let (Some(pty), Some(run)) = (&pty, run) {
+            // The pty buffers the line until the shell reads it.
+            let mut line = pty.shell().quote_paths(&[run.to_path_buf()]);
+            line.push('\r');
+            pty.write(line.into_bytes());
+        }
 
         let io = match events {
             Some(mut events) => cx.spawn(async move |this, cx| {

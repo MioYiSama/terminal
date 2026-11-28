@@ -1,6 +1,8 @@
 //! A terminal window: a tab bar over the active tab's terminal. On Windows
 //! and Linux the tab bar starts with the application menu button.
 
+use std::path::Path;
+
 use gpui::{
     Action, Context, Entity, Focusable, MouseButton, Pixels, SharedString, Subscription, Window, actions, div,
     prelude::*, px,
@@ -37,7 +39,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// A window with one tab whose shell starts in `cwd` and runs `run`.
+    pub fn new(cwd: Option<&Path>, run: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut workspace = Self {
             tabs: Vec::new(),
             active: 0,
@@ -47,14 +50,18 @@ impl Workspace {
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             ],
         };
-        workspace.new_tab(window, cx);
+        workspace.push_tab(cwd, run, window, cx);
         workspace
     }
 
     /// Open a tab in the active tab's working directory.
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.tabs.get(self.active).and_then(|tab| tab.view.read(cx).cwd());
-        let view = cx.new(|cx| TerminalView::new(cwd.as_deref(), window, cx));
+        let cwd = self.tabs[self.active].view.read(cx).cwd();
+        self.push_tab(cwd.as_deref(), None, window, cx);
+    }
+
+    fn push_tab(&mut self, cwd: Option<&Path>, run: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| TerminalView::new(cwd, run, window, cx));
         let subscription = cx.subscribe_in(&view, window, Self::terminal_event);
         self.tabs.push(Tab {
             view,

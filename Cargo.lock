@@ -4920,6 +4920,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "unicode-segmentation",
+ "url",
 ]
 
 [[package]]

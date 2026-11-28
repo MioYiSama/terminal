@@ -24,10 +24,15 @@ mod view;
 mod vt;
 mod workspace;
 
+use std::path::Path;
+
+use futures::StreamExt;
+use futures::channel::mpsc::unbounded;
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, Pixels, Render, Size, TitlebarOptions,
     Window, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
+use url::Url;
 
 use about::AboutView;
 use i18n::tr;
@@ -107,7 +112,9 @@ fn bind_keys(cx: &mut App) {
     }
 }
 
-fn open_terminal_window(cx: &mut App) {
+/// Open a terminal window whose shell starts in `cwd` (else the home
+/// directory) and, if given, runs the file `run`.
+fn open_terminal_window(cwd: Option<&Path>, run: Option<&Path>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(860.), px(540.)), cx);
     let result = cx.open_window(
         WindowOptions {
@@ -118,11 +125,31 @@ fn open_terminal_window(cx: &mut App) {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+        |window, cx| cx.new(|cx| Workspace::new(cwd, run, window, cx)),
     );
     if let Err(err) = result {
         eprintln!("failed to open window: {err}");
     }
+}
+
+/// Open a window for each file the system asks this app to open (Finder
+/// double-clicks, `open -a`): a folder becomes the working directory, any
+/// other file runs in a shell started in its folder. Returns whether any
+/// window opened.
+fn open_files(urls: Vec<String>, cx: &mut App) -> bool {
+    let mut opened = false;
+    for url in urls {
+        let Some(path) = Url::parse(&url).ok().and_then(|url| url.to_file_path().ok()) else {
+            continue;
+        };
+        if path.is_dir() {
+            open_terminal_window(Some(&path), None, cx);
+        } else {
+            open_terminal_window(path.parent(), Some(&path), cx);
+        }
+        opened = true;
+    }
+    opened
 }
 
 /// Focus the open window showing a `V`, or open one titled with message
@@ -172,7 +199,14 @@ fn set_menus(cx: &mut App) {
 
 fn main() {
     vt::install_png_decoder();
-    gpui_platform::application().run(|cx: &mut App| {
+    // Files to open can arrive before the app finishes launching, when no
+    // `App` exists yet, so they are queued.
+    let (open_tx, mut open_rx) = unbounded::<Vec<String>>();
+    let app = gpui_platform::application();
+    app.on_open_urls(move |urls| {
+        let _ = open_tx.unbounded_send(urls);
+    });
+    app.run(move |cx: &mut App| {
         // Quit when the last window closes (macOS keeps apps alive otherwise).
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -190,7 +224,7 @@ fn main() {
         cx.on_action(|_: &OpenSettings, cx| {
             open_or_activate(cx, "settings-title", size(px(720.), px(760.)), SettingsView::new)
         });
-        cx.on_action(|_: &NewWindow, cx| open_terminal_window(cx));
+        cx.on_action(|_: &NewWindow, cx| open_terminal_window(None, None, cx));
         // Terminal windows close their tab; windows without tabs (About,
         // Settings) leave the action to this fallback and close.
         cx.on_action(|_: &CloseTab, cx| {
@@ -213,7 +247,20 @@ fn main() {
         })
         .detach();
 
-        open_terminal_window(cx);
+        // Launched to open files: show those instead of an empty shell.
+        let mut opened = false;
+        while let Ok(urls) = open_rx.try_recv() {
+            opened |= open_files(urls, cx);
+        }
+        if !opened {
+            open_terminal_window(None, None, cx);
+        }
+        cx.spawn(async move |cx| {
+            while let Some(urls) = open_rx.next().await {
+                cx.update(|cx| open_files(urls, cx));
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }
