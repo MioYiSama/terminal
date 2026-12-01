@@ -1,13 +1,13 @@
 [package]
 name = "pty-session"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "A program running in a pty with non-blocking I/O threads, and shell path quoting"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
-futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
-pty = { version = "0.1.0", path = "../pty" }
+futures = { workspace = true, features = ["executor"] }
+pty.workspace = true
 
 [lints]
 workspace = true

@@ -1,10 +1,62 @@
 [package]
 name = "terminal"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [workspace]
 members = ["crates/ghostty-sys", "crates/pty", "crates/pty-session", "crates/vt"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Shared dependencies carry the feature baseline every consumer needs; members
+# add their own features on top.
+[workspace.dependencies]
+ghostty-sys = { version = "0.1.0", path = "crates/ghostty-sys" }
+pty = { version = "0.1.0", path = "crates/pty" }
+pty-session = { version = "0.1.0", path = "crates/pty-session" }
+vt = { version = "0.1.0", path = "crates/vt" }
+
+bindgen = "0.73"
+catppuccin = { version = "2.8.0", features = ["serde"] }
+dirs = "7.0.0"
+embed-resource = "3.0.12"
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = [
+  "font-kit",
+  "wayland",
+  "x11",
+] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSImage",
+  "NSResponder",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSData",
+] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sys-locale = "0.3.2"
+unicode-segmentation = "1.13.3"
+url = "2.5.8"
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Console",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
 
 # Every member inherits these; `ghostty-sys` allows the ones its bindgen output
 # cannot satisfy.
@@ -23,40 +75,28 @@ undocumented_unsafe_blocks = "warn"
 workspace = true
 
 [dependencies]
-catppuccin = { version = "2.8.0", features = ["serde"] }
-dirs = "7.0.0"
-fluent-bundle = "0.16.0"
-futures = "0.3"
-gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = [
-  "font-kit",
-  "wayland",
-  "x11",
-] }
-image = { version = "0.25.10", default-features = false, features = ["bmp", "ico", "png", "pnm", "tiff"] }
-pty-session = { version = "0.1.0", path = "crates/pty-session" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-sys-locale = "0.3.2"
-unicode-segmentation = "1.13.3"
-url = "2.5.8"
-vt = { version = "0.1.0", path = "crates/vt" }
+catppuccin.workspace = true
+dirs.workspace = true
+fluent-bundle.workspace = true
+futures = { workspace = true, default-features = true }
+gpui.workspace = true
+gpui_platform.workspace = true
+image = { workspace = true, features = ["bmp", "ico", "pnm", "tiff"] }
+pty-session.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sys-locale.workspace = true
+unicode-segmentation.workspace = true
+url.workspace = true
+vt.workspace = true
 
 [build-dependencies]
-embed-resource = "3.0.12"
+embed-resource.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "NSApplication",
-  "NSImage",
-  "NSResponder",
-] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "NSData",
-] }
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 
 [profile.release]
 opt-level = "z"
@@ -66,4 +106,4 @@ codegen-units = 1
 strip = "symbols"
 
 [dev-dependencies]
-fluent-syntax = "0.12.0"
+fluent-syntax.workspace = true

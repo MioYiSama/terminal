@@ -1,9 +1,9 @@
 [package]
 name = "ghostty-sys"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "Raw FFI bindings to libghostty-vt, built from source with Zig"
-license = "MIT"
+license.workspace = true
 links = "ghostty-vt"
 
 [lib]
@@ -12,7 +12,7 @@ links = "ghostty-vt"
 doctest = false
 
 [build-dependencies]
-bindgen = "0.73"
+bindgen.workspace = true
 
 [lints]
 workspace = true
