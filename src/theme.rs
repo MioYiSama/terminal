@@ -3,7 +3,7 @@
 use catppuccin::Flavor;
 use gpui::{Hsla, rgb};
 
-use crate::vt::{Rgb, TerminalColors};
+use vt::{Rgb, TerminalColors};
 
 fn vt_rgb(color: catppuccin::Rgb) -> Rgb {
     Rgb {

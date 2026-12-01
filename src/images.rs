@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{RenderImage, Window};
 use image::{Frame, RgbaImage};
 
-use crate::vt::{ImagePlacement, KittyImage, KittyImageFormat, Terminal};
+use vt::{ImagePlacement, KittyImage, KittyImageFormat, Terminal};
 
 struct Entry {
     generation: u64,

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/ghostty-sys", "crates/pty"]
+members = ["crates/ghostty-sys", "crates/pty", "crates/pty-session", "crates/vt"]
 
 # Every member inherits these; `ghostty-sys` allows the ones its bindgen output
 # cannot satisfy.
@@ -23,12 +23,10 @@ undocumented_unsafe_blocks = "warn"
 workspace = true
 
 [dependencies]
-anyhow = "1.0"
 catppuccin = { version = "2.8.0", features = ["serde"] }
 dirs = "7.0.0"
 fluent-bundle = "0.16.0"
 futures = "0.3"
-ghostty-sys = { version = "0.1.0", path = "crates/ghostty-sys" }
 gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = [
   "font-kit",
@@ -36,12 +34,13 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main"
   "x11",
 ] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "ico", "png", "pnm", "tiff"] }
-pty = { version = "0.1.0", path = "crates/pty" }
+pty-session = { version = "0.1.0", path = "crates/pty-session" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sys-locale = "0.3.2"
 unicode-segmentation = "1.13.3"
 url = "2.5.8"
+vt = { version = "0.1.0", path = "crates/vt" }
 
 [build-dependencies]
 embed-resource = "3.0.12"

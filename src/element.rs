@@ -22,7 +22,7 @@ use crate::box_drawing;
 use crate::grid::{GridLayout, PADDING, SCROLLBAR_WIDTH};
 use crate::links::Link;
 use crate::view::{TerminalInputHandler, TerminalView};
-use crate::vt::{CursorShape, Frame, ImageLayer, ImagePlacement, Line, Rgb, Underline};
+use vt::{CursorShape, Frame, ImageLayer, ImagePlacement, Line, Rgb, Underline};
 
 pub struct TerminalElement {
     view: Entity<TerminalView>,

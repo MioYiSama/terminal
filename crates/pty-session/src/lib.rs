@@ -1,23 +1,27 @@
-//! Cross-platform pseudo terminal (Unix pty / Windows ConPTY) running the
-//! user's shell. I/O happens on background threads so the UI never blocks on
-//! the child process.
+//! A program running in a pseudo terminal (Unix pty / Windows ConPTY), with
+//! its I/O on background threads so the caller never blocks on the child
+//! process, and quoting rules for the shell it runs.
 
+use std::error::Error;
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::Context as _;
 use futures::SinkExt;
 use futures::channel::mpsc::{Receiver, Sender, channel};
 use futures::executor::block_on;
-use pty::{Child, Command, Killer, Master, PtySize};
+use pty::{Child, Killer, Master};
 
-use crate::shell::ShellKind;
+mod shell;
+
+pub use pty::{Command, PtySize};
+pub use shell::ShellKind;
 
 /// How long output may still arrive after the shell exits. The reader is
 /// usually done at once (Unix hangs up when the last process holding the
@@ -26,15 +30,16 @@ use crate::shell::ShellKind;
 const EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
 /// Bytes read from the pty at once; each `Output` event holds at most this.
 const READ_SIZE: usize = 64 * 1024;
-/// `Output` events queued for the UI. When the UI falls behind, the reader
-/// waits, the pty fills up and the program blocks on its writes, so at most
-/// about this many reads are buffered.
+/// `Output` events queued for the consumer. When it falls behind, the
+/// reader waits, the pty fills up and the program blocks on its writes, so
+/// at most about this many reads are buffered.
 const OUTPUT_QUEUE: usize = 16;
 /// Input queued for a program that is not reading it. Beyond this, input is
 /// dropped: replies to queries the program keeps sending would otherwise
 /// pile up without bound.
 const MAX_PENDING_INPUT: usize = 16 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PtyEvent {
     Output(Vec<u8>),
     /// The shell exited (or its output ended). Sent once, after all output
@@ -42,6 +47,7 @@ pub enum PtyEvent {
     Exited,
 }
 
+/// A running program attached to a pty. Dropping it kills the program.
 pub struct Pty {
     master: Master,
     input: mpsc::Sender<Vec<u8>>,
@@ -51,8 +57,78 @@ pub struct Pty {
     shell: ShellKind,
 }
 
+/// The step of [`Pty::spawn`] that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpawnStep {
+    Program,
+    Reader,
+    Writer,
+    WaiterThread,
+    ReaderThread,
+    WriterThread,
+}
+
+/// [`Pty::spawn`] could not start the program or its I/O threads. No
+/// process is left running.
+#[derive(Debug)]
+pub struct SpawnError {
+    step: SpawnStep,
+    source: io::Error,
+}
+
+impl SpawnError {
+    /// Wraps the I/O error of `step`, for `map_err`.
+    fn at(step: SpawnStep) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self { step, source }
+    }
+}
+
+impl fmt::Display for SpawnError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.step {
+            SpawnStep::Program => "spawn shell",
+            SpawnStep::Reader => "pty reader",
+            SpawnStep::Writer => "pty writer",
+            SpawnStep::WaiterThread => "spawn waiter thread",
+            SpawnStep::ReaderThread => "spawn reader thread",
+            SpawnStep::WriterThread => "spawn writer thread",
+        })
+    }
+}
+
+impl Error for SpawnError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// [`Pty::write`] dropped input because the program left too much unread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputDropped {
+    bytes: usize,
+}
+
+impl InputDropped {
+    /// How many bytes were dropped.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+impl fmt::Display for InputDropped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "dropped {} bytes of input: the program is not reading",
+            self.bytes
+        )
+    }
+}
+
+impl Error for InputDropped {}
+
 /// What the reader thread is doing, so the waiter can tell a quiet pty from
-/// a reader held up by a busy UI.
+/// a reader held up by a busy consumer.
 #[derive(Default)]
 struct ReaderProgress {
     /// Blocked reading the pty.
@@ -72,79 +148,19 @@ impl Drop for KillOnDrop {
     }
 }
 
-/// Whether the inherited variable `name` describes the terminal or multiplexer
-/// this app was launched from, e.g. a terminal pane in an editor. Programs
-/// detect their terminal from these before `TERM_PROGRAM`, so passed on they
-/// would mistake this terminal for that one.
-fn describes_another_terminal(name: &str) -> bool {
-    const PREFIXES: [&str; 10] = [
-        "ALACRITTY_",
-        "GHOSTTY_",
-        "ITERM_",
-        "KITTY_",
-        "KONSOLE_",
-        "VSCODE_",
-        "WEZTERM_",
-        "WT_",
-        "ZED_",
-        "ZELLIJ",
-    ];
-    const NAMES: [&str; 11] = [
-        "COLORFGBG",
-        "LC_TERMINAL",
-        "LC_TERMINAL_VERSION",
-        "STY",
-        "TERMINAL_EMULATOR",
-        "TERM_FEATURES",
-        "TERM_PROGRAM_VERSION",
-        "TERM_SESSION_ID",
-        "TMUX",
-        "TMUX_PANE",
-        "VTE_VERSION",
-    ];
-    PREFIXES.iter().any(|prefix| name.starts_with(prefix)) || NAMES.contains(&name)
-}
-
 impl Pty {
-    /// Spawn `program`, or the user's default shell if `None`, in `cwd` if
-    /// it is a directory, else in the home directory. Output and exit
-    /// notifications arrive on the returned channel.
-    pub fn spawn(
-        program: Option<&str>,
-        cwd: Option<&Path>,
-        size: PtySize,
-    ) -> anyhow::Result<(Self, Receiver<PtyEvent>)> {
-        let mut cmd = program.map_or_else(Command::default_shell, Command::new);
-        for (name, _) in std::env::vars_os() {
-            if name.to_str().is_some_and(describes_another_terminal) {
-                cmd.env_remove(name);
-            }
-        }
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        // The terminal is libghostty, so programs that pick features by
-        // terminal (Kitty graphics with Unicode placeholders, OSC 8, …) get
-        // them by recognizing Ghostty; without a known name they assume an
-        // xterm with none of them.
-        cmd.env("TERM_PROGRAM", "ghostty");
-        // PowerShell 7.6.6/7.6.7 crash on startup (in Windows Terminal too)
-        // while printing the "new version available" banner under non-English
-        // UI cultures such as zh-Hans and ja-JP: the localized message yields
-        // a negative `PadRight` width (PowerShell/PowerShell#28131). Skip the
-        // update check unless the user configured it.
-        if cfg!(windows) && std::env::var_os("POWERSHELL_UPDATECHECK").is_none() {
-            cmd.env("POWERSHELL_UPDATECHECK", "Off");
-        }
-        let cwd = cwd
-            .filter(|dir| dir.is_dir())
-            .map(Path::to_path_buf)
-            .or_else(|| dirs::home_dir().filter(|home| home.is_dir()));
-        if let Some(cwd) = cwd {
-            cmd.cwd(cwd);
-        }
-
+    /// Run `cmd` in a new pty of `size`. Output and exit notifications
+    /// arrive on the returned channel; the program blocks on its writes
+    /// while the channel is full.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the program cannot be started or a pty handle or I/O thread
+    /// cannot be created; the program is killed in that case.
+    pub fn spawn(cmd: &Command, size: PtySize) -> Result<(Self, Receiver<PtyEvent>), SpawnError> {
         let shell = ShellKind::of(&cmd.program());
-        let (master, mut child) = pty::spawn(&cmd, size).context("spawn shell")?;
+        let (master, mut child) =
+            pty::spawn(cmd, size).map_err(SpawnError::at(SpawnStep::Program))?;
         let killer = child.killer();
         let mut guard = KillOnDrop(Some(killer.clone()));
 
@@ -160,7 +176,7 @@ impl Pty {
         // detected by waiting on the child. Output the shell wrote before
         // exiting may still be in flight: let the reader drain it first, so
         // `Exited` comes after it. Give up once the pty stays quiet, but not
-        // while the reader is only waiting for the UI to catch up.
+        // while the reader is only waiting for the consumer to catch up.
         //
         // Started first, and handed the child only once running, so that
         // every later failure leaves the child (killed by `guard`) to be
@@ -190,12 +206,12 @@ impl Pty {
             // started, so it ends promptly on hangup.
             let _ = killer.kill();
             let _ = child.wait();
-            return Err(anyhow::Error::new(err).context("spawn waiter thread"));
+            return Err(SpawnError::at(SpawnStep::WaiterThread)(err));
         }
         let _ = child_tx.send(child);
 
-        let mut reader = master.reader().context("pty reader")?;
-        let mut writer = master.writer().context("pty writer")?;
+        let mut reader = master.reader().map_err(SpawnError::at(SpawnStep::Reader))?;
+        let mut writer = master.writer().map_err(SpawnError::at(SpawnStep::Writer))?;
         thread::Builder::new()
             .name("pty-reader".into())
             .spawn(move || {
@@ -211,7 +227,7 @@ impl Pty {
                         Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     };
-                    // Waits while the queue is full; fails once the UI is gone.
+                    // Waits while the queue is full; fails once the consumer is gone.
                     if block_on(output_tx.send(PtyEvent::Output(buf[..n].to_vec()))).is_err() {
                         // Before Windows 11 24H2, closing the pseudoconsole
                         // waits until its output is drained, so keep reading
@@ -226,7 +242,7 @@ impl Pty {
                 let _ = reader_done_tx.send(());
                 let _ = block_on(output_tx.send(PtyEvent::Exited));
             })
-            .context("spawn reader thread")?;
+            .map_err(SpawnError::at(SpawnStep::ReaderThread))?;
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
         let pending_input = Arc::new(AtomicUsize::new(0));
@@ -245,7 +261,7 @@ impl Pty {
                     written.fetch_sub(bytes.len(), Ordering::Relaxed);
                 }
             })
-            .context("spawn writer thread")?;
+            .map_err(SpawnError::at(SpawnStep::WriterThread))?;
 
         guard.0 = None;
         Ok((
@@ -265,22 +281,26 @@ impl Pty {
         self.shell
     }
 
-    /// Queue `bytes` for the program without blocking. Dropped if the
-    /// program left too much input unread.
-    pub fn write(&self, bytes: Vec<u8>) {
+    /// Queue `bytes` for the program without blocking. Input for a program
+    /// whose input has closed is discarded.
+    ///
+    /// # Errors
+    ///
+    /// Drops `bytes` if the program left too much input unread.
+    pub fn write(&self, bytes: Vec<u8>) -> Result<(), InputDropped> {
         if bytes.is_empty() {
-            return;
+            return Ok(());
         }
         let len = bytes.len();
         let pending = self.pending_input.fetch_add(len, Ordering::Relaxed);
         if pending + len > MAX_PENDING_INPUT {
             self.pending_input.fetch_sub(len, Ordering::Relaxed);
-            eprintln!("dropped {len} bytes of input: the program is not reading");
-            return;
+            return Err(InputDropped { bytes: len });
         }
         if self.input.send(bytes).is_err() {
             self.pending_input.fetch_sub(len, Ordering::Relaxed);
         }
+        Ok(())
     }
 
     pub fn resize(&self, size: PtySize) {

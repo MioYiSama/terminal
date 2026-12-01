@@ -3,9 +3,9 @@
 //! by the view (pointer input) and the element (painting).
 
 use gpui::{Bounds, Pixels, Point, point, px, size};
-use pty::PtySize;
+use pty_session::PtySize;
 
-use crate::vt::{GesturePoint, Scrollbar, SurfaceSize};
+use vt::{GesturePoint, Scrollbar, SurfaceSize};
 
 pub const PADDING: Pixels = px(6.);
 /// Width reserved for the scrollbar right of the grid's padding.

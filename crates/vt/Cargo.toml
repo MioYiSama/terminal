@@ -1,0 +1,13 @@
+[package]
+name = "vt"
+version = "0.1.0"
+edition = "2024"
+description = "Safe wrapper over libghostty-vt: terminal state, rendering, input and selection"
+license = "MIT"
+
+[dependencies]
+ghostty-sys = { version = "0.1.0", path = "../ghostty-sys" }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true

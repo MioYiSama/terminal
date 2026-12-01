@@ -1,7 +1,8 @@
-//! Safe wrapper over the parts of libghostty-vt this app uses: the terminal
-//! state machine, the render-state snapshot, input encoders, selection and
-//! paste. Everything here is single-threaded and owned by the UI thread.
-//! No libghostty handle or struct is part of this module's public API.
+//! Safe wrapper over the parts of libghostty-vt the terminal app uses: the
+//! terminal state machine, the render-state snapshot, input encoders,
+//! selection and paste. Everything here is single-threaded and owned by the
+//! UI thread. No libghostty handle or struct is part of this crate's public
+//! API.
 
 use core::ffi::c_void;
 use core::{mem, ptr, slice, str};
@@ -26,7 +27,7 @@ mod selection;
 
 pub use graphics::{KittyImage, KittyImageFormat, install_png_decoder};
 pub use input::{
-    KeyAction, KeyEncoder, KeyInput, MouseAction, MouseButton, MouseEncoder, MouseInput,
+    Key, KeyAction, KeyEncoder, KeyInput, Mods, MouseAction, MouseButton, MouseEncoder, MouseInput,
     SurfaceSize, encode_focus,
 };
 pub use render::{CursorShape, Frame, ImageLayer, ImagePlacement, Line, RenderState, Underline};
@@ -62,6 +63,89 @@ impl From<Rgb> for GhosttyColorRgb {
             r: c.r,
             g: c.g,
             b: c.b,
+        }
+    }
+}
+
+/// Pointer shapes a program can ask for (OSC 22), named after the W3C CSS
+/// `cursor` values. These are pointer shapes, not text cursors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MouseShape {
+    Default,
+    ContextMenu,
+    Help,
+    Pointer,
+    Progress,
+    Wait,
+    Cell,
+    Crosshair,
+    Text,
+    VerticalText,
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    AllScroll,
+    ColResize,
+    RowResize,
+    NResize,
+    EResize,
+    SResize,
+    WResize,
+    NeResize,
+    NwResize,
+    SeResize,
+    SwResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    ZoomIn,
+    ZoomOut,
+}
+
+impl MouseShape {
+    /// Shapes this wrapper doesn't know yet fall back to `Default`.
+    fn from_raw(raw: GhosttyMouseShape) -> Self {
+        match raw {
+            GHOSTTY_MOUSE_SHAPE_CONTEXT_MENU => Self::ContextMenu,
+            GHOSTTY_MOUSE_SHAPE_HELP => Self::Help,
+            GHOSTTY_MOUSE_SHAPE_POINTER => Self::Pointer,
+            GHOSTTY_MOUSE_SHAPE_PROGRESS => Self::Progress,
+            GHOSTTY_MOUSE_SHAPE_WAIT => Self::Wait,
+            GHOSTTY_MOUSE_SHAPE_CELL => Self::Cell,
+            GHOSTTY_MOUSE_SHAPE_CROSSHAIR => Self::Crosshair,
+            GHOSTTY_MOUSE_SHAPE_TEXT => Self::Text,
+            GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT => Self::VerticalText,
+            GHOSTTY_MOUSE_SHAPE_ALIAS => Self::Alias,
+            GHOSTTY_MOUSE_SHAPE_COPY => Self::Copy,
+            GHOSTTY_MOUSE_SHAPE_MOVE => Self::Move,
+            GHOSTTY_MOUSE_SHAPE_NO_DROP => Self::NoDrop,
+            GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED => Self::NotAllowed,
+            GHOSTTY_MOUSE_SHAPE_GRAB => Self::Grab,
+            GHOSTTY_MOUSE_SHAPE_GRABBING => Self::Grabbing,
+            GHOSTTY_MOUSE_SHAPE_ALL_SCROLL => Self::AllScroll,
+            GHOSTTY_MOUSE_SHAPE_COL_RESIZE => Self::ColResize,
+            GHOSTTY_MOUSE_SHAPE_ROW_RESIZE => Self::RowResize,
+            GHOSTTY_MOUSE_SHAPE_N_RESIZE => Self::NResize,
+            GHOSTTY_MOUSE_SHAPE_E_RESIZE => Self::EResize,
+            GHOSTTY_MOUSE_SHAPE_S_RESIZE => Self::SResize,
+            GHOSTTY_MOUSE_SHAPE_W_RESIZE => Self::WResize,
+            GHOSTTY_MOUSE_SHAPE_NE_RESIZE => Self::NeResize,
+            GHOSTTY_MOUSE_SHAPE_NW_RESIZE => Self::NwResize,
+            GHOSTTY_MOUSE_SHAPE_SE_RESIZE => Self::SeResize,
+            GHOSTTY_MOUSE_SHAPE_SW_RESIZE => Self::SwResize,
+            GHOSTTY_MOUSE_SHAPE_EW_RESIZE => Self::EwResize,
+            GHOSTTY_MOUSE_SHAPE_NS_RESIZE => Self::NsResize,
+            GHOSTTY_MOUSE_SHAPE_NESW_RESIZE => Self::NeswResize,
+            GHOSTTY_MOUSE_SHAPE_NWSE_RESIZE => Self::NwseResize,
+            GHOSTTY_MOUSE_SHAPE_ZOOM_IN => Self::ZoomIn,
+            GHOSTTY_MOUSE_SHAPE_ZOOM_OUT => Self::ZoomOut,
+            _ => Self::Default,
         }
     }
 }
@@ -389,12 +473,12 @@ impl Terminal {
     /// The pointer shape the program asked for (OSC 22). While a program
     /// tracks the mouse without asking for one it is the arrow: Ghostty
     /// switches to it when tracking starts, libghostty leaves that to hosts.
-    pub fn mouse_shape(&self) -> GhosttyMouseShape {
+    pub fn mouse_shape(&self) -> MouseShape {
         // SAFETY: MOUSE_SHAPE outputs GhosttyMouseShape.
         let shape = unsafe { self.get::<GhosttyMouseShape>(GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE) }
-            .unwrap_or(GHOSTTY_MOUSE_SHAPE_TEXT);
-        if shape == GHOSTTY_MOUSE_SHAPE_TEXT && self.mouse_tracking() {
-            GHOSTTY_MOUSE_SHAPE_DEFAULT
+            .map_or(MouseShape::Text, MouseShape::from_raw);
+        if shape == MouseShape::Text && self.mouse_tracking() {
+            MouseShape::Default
         } else {
             shape
         }
@@ -645,13 +729,13 @@ mod tests {
     #[test]
     fn mouse_shape_follows_tracking_and_osc_22() {
         let mut terminal = Terminal::new(80, 24);
-        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_TEXT);
+        assert_eq!(terminal.mouse_shape(), MouseShape::Text);
         terminal.vt_write(b"\x1b[?1000h");
-        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_DEFAULT);
+        assert_eq!(terminal.mouse_shape(), MouseShape::Default);
         terminal.vt_write(b"\x1b]22;pointer\x1b\\");
-        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_POINTER);
+        assert_eq!(terminal.mouse_shape(), MouseShape::Pointer);
         terminal.vt_write(b"\x1b]22;\x1b\\\x1b[?1000l");
-        assert_eq!(terminal.mouse_shape(), GHOSTTY_MOUSE_SHAPE_TEXT);
+        assert_eq!(terminal.mouse_shape(), MouseShape::Text);
     }
 
     #[test]

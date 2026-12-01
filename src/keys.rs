@@ -1,94 +1,69 @@
-//! Translate GPUI keyboard and mouse input into libghostty's vocabulary,
-//! and libghostty's pointer shapes into GPUI's.
+//! Translate GPUI keyboard and mouse input into the `vt` crate's
+//! vocabulary, and terminal pointer shapes into GPUI's.
 
-use ghostty_sys::*;
 use gpui::{CursorStyle, Keystroke, Modifiers, NavigationDirection};
 
-use crate::vt::{KeyAction, KeyInput, MouseButton};
+use vt::{Key, KeyAction, KeyInput, Mods, MouseButton, MouseShape};
 
 /// Map GPUI's logical key name to the physical key libghostty expects. GPUI
 /// reports the US-layout character for letter/digit/punctuation keys.
-fn ghostty_key(key: &str) -> GhosttyKey {
+fn physical_key(key: &str) -> Key {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.clone().next()) {
-        return match c {
-            'a'..='z' => GHOSTTY_KEY_A + (c as GhosttyKey - 'a' as GhosttyKey),
-            '0'..='9' => GHOSTTY_KEY_DIGIT_0 + (c as GhosttyKey - '0' as GhosttyKey),
-            '`' => GHOSTTY_KEY_BACKQUOTE,
-            '\\' => GHOSTTY_KEY_BACKSLASH,
-            '[' => GHOSTTY_KEY_BRACKET_LEFT,
-            ']' => GHOSTTY_KEY_BRACKET_RIGHT,
-            ',' => GHOSTTY_KEY_COMMA,
-            '=' => GHOSTTY_KEY_EQUAL,
-            '-' => GHOSTTY_KEY_MINUS,
-            '.' => GHOSTTY_KEY_PERIOD,
-            '\'' => GHOSTTY_KEY_QUOTE,
-            ';' => GHOSTTY_KEY_SEMICOLON,
-            '/' => GHOSTTY_KEY_SLASH,
-            ' ' => GHOSTTY_KEY_SPACE,
-            _ => GHOSTTY_KEY_UNIDENTIFIED,
-        };
+        return Key::from_us_char(c).unwrap_or(Key::Unidentified);
     }
     match key {
-        "space" => GHOSTTY_KEY_SPACE,
-        "enter" => GHOSTTY_KEY_ENTER,
-        "tab" => GHOSTTY_KEY_TAB,
-        "backspace" => GHOSTTY_KEY_BACKSPACE,
-        "escape" => GHOSTTY_KEY_ESCAPE,
-        "delete" => GHOSTTY_KEY_DELETE,
-        "insert" => GHOSTTY_KEY_INSERT,
-        "home" => GHOSTTY_KEY_HOME,
-        "end" => GHOSTTY_KEY_END,
-        "pageup" => GHOSTTY_KEY_PAGE_UP,
-        "pagedown" => GHOSTTY_KEY_PAGE_DOWN,
-        "up" => GHOSTTY_KEY_ARROW_UP,
-        "down" => GHOSTTY_KEY_ARROW_DOWN,
-        "left" => GHOSTTY_KEY_ARROW_LEFT,
-        "right" => GHOSTTY_KEY_ARROW_RIGHT,
-        "f1" => GHOSTTY_KEY_F1,
-        "f2" => GHOSTTY_KEY_F2,
-        "f3" => GHOSTTY_KEY_F3,
-        "f4" => GHOSTTY_KEY_F4,
-        "f5" => GHOSTTY_KEY_F5,
-        "f6" => GHOSTTY_KEY_F6,
-        "f7" => GHOSTTY_KEY_F7,
-        "f8" => GHOSTTY_KEY_F8,
-        "f9" => GHOSTTY_KEY_F9,
-        "f10" => GHOSTTY_KEY_F10,
-        "f11" => GHOSTTY_KEY_F11,
-        "f12" => GHOSTTY_KEY_F12,
-        "f13" => GHOSTTY_KEY_F13,
-        "f14" => GHOSTTY_KEY_F14,
-        "f15" => GHOSTTY_KEY_F15,
-        "f16" => GHOSTTY_KEY_F16,
-        "f17" => GHOSTTY_KEY_F17,
-        "f18" => GHOSTTY_KEY_F18,
-        "f19" => GHOSTTY_KEY_F19,
-        "f20" => GHOSTTY_KEY_F20,
-        "f21" => GHOSTTY_KEY_F21,
-        "f22" => GHOSTTY_KEY_F22,
-        "f23" => GHOSTTY_KEY_F23,
-        "f24" => GHOSTTY_KEY_F24,
-        "f25" => GHOSTTY_KEY_F25,
-        _ => GHOSTTY_KEY_UNIDENTIFIED,
+        "space" => Key::Space,
+        "enter" => Key::Enter,
+        "tab" => Key::Tab,
+        "backspace" => Key::Backspace,
+        "escape" => Key::Escape,
+        "delete" => Key::Delete,
+        "insert" => Key::Insert,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "up" => Key::ArrowUp,
+        "down" => Key::ArrowDown,
+        "left" => Key::ArrowLeft,
+        "right" => Key::ArrowRight,
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f5" => Key::F5,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f10" => Key::F10,
+        "f11" => Key::F11,
+        "f12" => Key::F12,
+        "f13" => Key::F13,
+        "f14" => Key::F14,
+        "f15" => Key::F15,
+        "f16" => Key::F16,
+        "f17" => Key::F17,
+        "f18" => Key::F18,
+        "f19" => Key::F19,
+        "f20" => Key::F20,
+        "f21" => Key::F21,
+        "f22" => Key::F22,
+        "f23" => Key::F23,
+        "f24" => Key::F24,
+        "f25" => Key::F25,
+        _ => Key::Unidentified,
     }
 }
 
-pub fn ghostty_mods(modifiers: &Modifiers) -> GhosttyMods {
-    let mut mods = 0;
-    if modifiers.shift {
-        mods |= GHOSTTY_MODS_SHIFT;
+pub fn mods(modifiers: &Modifiers) -> Mods {
+    Mods {
+        shift: modifiers.shift,
+        ctrl: modifiers.control,
+        alt: modifiers.alt,
+        super_key: modifiers.platform,
     }
-    if modifiers.control {
-        mods |= GHOSTTY_MODS_CTRL;
-    }
-    if modifiers.alt {
-        mods |= GHOSTTY_MODS_ALT;
-    }
-    if modifiers.platform {
-        mods |= GHOSTTY_MODS_SUPER;
-    }
-    mods as GhosttyMods
 }
 
 /// Keys that never produce text and always go through the key encoder.
@@ -176,8 +151,8 @@ pub fn encodable<'a>(keystroke: &'a Keystroke, owned_text: &'a mut String) -> Op
 
     Some(KeyInput {
         action: KeyAction::Press,
-        key: ghostty_key(key),
-        mods: ghostty_mods(m),
+        key: physical_key(key),
+        mods: mods(m),
         text,
         unshifted,
     })
@@ -189,8 +164,8 @@ pub fn text_key<'a>(keystroke: &Keystroke, text: &'a str) -> KeyInput<'a> {
     let key = keystroke.key.as_str();
     KeyInput {
         action: KeyAction::Press,
-        key: ghostty_key(key),
-        mods: ghostty_mods(&keystroke.modifiers),
+        key: physical_key(key),
+        mods: mods(&keystroke.modifiers),
         text,
         unshifted: unshifted(key),
     }
@@ -240,12 +215,8 @@ fn shifted_symbol(c: char) -> Option<char> {
 pub fn arrow(up: bool) -> KeyInput<'static> {
     KeyInput {
         action: KeyAction::Press,
-        key: if up {
-            GHOSTTY_KEY_ARROW_UP
-        } else {
-            GHOSTTY_KEY_ARROW_DOWN
-        },
-        mods: 0,
+        key: if up { Key::ArrowUp } else { Key::ArrowDown },
+        mods: Mods::default(),
         text: "",
         unshifted: None,
     }
@@ -253,36 +224,32 @@ pub fn arrow(up: bool) -> KeyInput<'static> {
 
 /// The platform pointer for a terminal pointer shape (W3C cursor names).
 /// Shapes without a counterpart fall back to the arrow.
-pub fn cursor_style(shape: GhosttyMouseShape) -> CursorStyle {
+pub fn cursor_style(shape: MouseShape) -> CursorStyle {
     match shape {
-        GHOSTTY_MOUSE_SHAPE_TEXT => CursorStyle::IBeam,
-        GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT => CursorStyle::IBeamCursorForVerticalLayout,
-        GHOSTTY_MOUSE_SHAPE_POINTER => CursorStyle::PointingHand,
-        GHOSTTY_MOUSE_SHAPE_CONTEXT_MENU => CursorStyle::ContextualMenu,
-        GHOSTTY_MOUSE_SHAPE_CELL | GHOSTTY_MOUSE_SHAPE_CROSSHAIR => CursorStyle::Crosshair,
-        GHOSTTY_MOUSE_SHAPE_ALIAS => CursorStyle::DragLink,
-        GHOSTTY_MOUSE_SHAPE_COPY => CursorStyle::DragCopy,
-        GHOSTTY_MOUSE_SHAPE_NO_DROP | GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED => {
-            CursorStyle::OperationNotAllowed
+        MouseShape::Text => CursorStyle::IBeam,
+        MouseShape::VerticalText => CursorStyle::IBeamCursorForVerticalLayout,
+        MouseShape::Pointer => CursorStyle::PointingHand,
+        MouseShape::ContextMenu => CursorStyle::ContextualMenu,
+        MouseShape::Cell | MouseShape::Crosshair => CursorStyle::Crosshair,
+        MouseShape::Alias => CursorStyle::DragLink,
+        MouseShape::Copy => CursorStyle::DragCopy,
+        MouseShape::NoDrop | MouseShape::NotAllowed => CursorStyle::OperationNotAllowed,
+        MouseShape::Grab => CursorStyle::OpenHand,
+        MouseShape::Grabbing | MouseShape::Move | MouseShape::AllScroll => CursorStyle::ClosedHand,
+        MouseShape::ColResize => CursorStyle::ResizeColumn,
+        MouseShape::RowResize => CursorStyle::ResizeRow,
+        MouseShape::WResize => CursorStyle::ResizeLeft,
+        MouseShape::EResize => CursorStyle::ResizeRight,
+        MouseShape::EwResize => CursorStyle::ResizeLeftRight,
+        MouseShape::NResize => CursorStyle::ResizeUp,
+        MouseShape::SResize => CursorStyle::ResizeDown,
+        MouseShape::NsResize => CursorStyle::ResizeUpDown,
+        MouseShape::NwResize | MouseShape::SeResize | MouseShape::NwseResize => {
+            CursorStyle::ResizeUpLeftDownRight
         }
-        GHOSTTY_MOUSE_SHAPE_GRAB => CursorStyle::OpenHand,
-        GHOSTTY_MOUSE_SHAPE_GRABBING
-        | GHOSTTY_MOUSE_SHAPE_MOVE
-        | GHOSTTY_MOUSE_SHAPE_ALL_SCROLL => CursorStyle::ClosedHand,
-        GHOSTTY_MOUSE_SHAPE_COL_RESIZE => CursorStyle::ResizeColumn,
-        GHOSTTY_MOUSE_SHAPE_ROW_RESIZE => CursorStyle::ResizeRow,
-        GHOSTTY_MOUSE_SHAPE_W_RESIZE => CursorStyle::ResizeLeft,
-        GHOSTTY_MOUSE_SHAPE_E_RESIZE => CursorStyle::ResizeRight,
-        GHOSTTY_MOUSE_SHAPE_EW_RESIZE => CursorStyle::ResizeLeftRight,
-        GHOSTTY_MOUSE_SHAPE_N_RESIZE => CursorStyle::ResizeUp,
-        GHOSTTY_MOUSE_SHAPE_S_RESIZE => CursorStyle::ResizeDown,
-        GHOSTTY_MOUSE_SHAPE_NS_RESIZE => CursorStyle::ResizeUpDown,
-        GHOSTTY_MOUSE_SHAPE_NW_RESIZE
-        | GHOSTTY_MOUSE_SHAPE_SE_RESIZE
-        | GHOSTTY_MOUSE_SHAPE_NWSE_RESIZE => CursorStyle::ResizeUpLeftDownRight,
-        GHOSTTY_MOUSE_SHAPE_NE_RESIZE
-        | GHOSTTY_MOUSE_SHAPE_SW_RESIZE
-        | GHOSTTY_MOUSE_SHAPE_NESW_RESIZE => CursorStyle::ResizeUpRightDownLeft,
+        MouseShape::NeResize | MouseShape::SwResize | MouseShape::NeswResize => {
+            CursorStyle::ResizeUpRightDownLeft
+        }
         _ => CursorStyle::Arrow,
     }
 }

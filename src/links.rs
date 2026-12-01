@@ -5,7 +5,7 @@ use std::fmt::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::vt::{Frame, Terminal};
+use vt::{Frame, Terminal};
 
 /// A link on screen and the cells showing it.
 #[derive(Clone, Debug, PartialEq, Eq)]

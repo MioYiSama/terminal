@@ -16,7 +16,7 @@ use gpui::{
     PromptLevel, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Subscription, Task,
     UTF16Selection, Window, actions, div, font, prelude::*, px, size,
 };
-use pty::PtySize;
+use pty_session::{Pty, PtyEvent, PtySize, ShellKind};
 
 use crate::clipboard::{self, Content};
 use crate::element::TerminalElement;
@@ -25,14 +25,13 @@ use crate::i18n::tr;
 use crate::images::ImageCache;
 use crate::keys;
 use crate::links::{self, Link};
-use crate::pty::{Pty, PtyEvent};
 use crate::settings::{MAX_FONT_SIZE, MIN_FONT_SIZE, Settings};
-use crate::shell::ShellKind;
+use crate::shell_command::shell_command;
 use crate::theme;
 use crate::utf16;
-use crate::vt::{
-    self, Frame, ImagePlacement, KeyAction, KeyEncoder, KeyInput, MouseAction, MouseEncoder,
-    MouseInput, PasteOutcome, RenderState, Scrollbar, Terminal,
+use vt::{
+    Frame, ImagePlacement, KeyAction, KeyEncoder, KeyInput, MouseAction, MouseEncoder, MouseInput,
+    PasteOutcome, RenderState, Scrollbar, Terminal,
 };
 
 actions!(
@@ -161,12 +160,20 @@ impl TerminalView {
             pixel_width: cols * 8,
             pixel_height: rows * 16,
         };
-        let (pty, events) = match Pty::spawn(settings.shell(), cwd, size) {
+        let (pty, events) = match Pty::spawn(&shell_command(settings.shell(), cwd), size) {
             Ok((pty, events)) => (Some(pty), Some(events)),
             Err(err) => {
-                terminal.vt_write(
-                    format!("\x1b[31mfailed to start shell: {err:#}\x1b[0m\r\n").as_bytes(),
-                );
+                use std::error::Error as _;
+                use std::fmt::Write as _;
+
+                let mut message = format!("\x1b[31mfailed to start shell: {err}");
+                let mut source = err.source();
+                while let Some(cause) = source {
+                    let _ = write!(message, ": {cause}");
+                    source = cause.source();
+                }
+                message.push_str("\x1b[0m\r\n");
+                terminal.vt_write(message.as_bytes());
                 (None, None)
             }
         };
@@ -174,7 +181,9 @@ impl TerminalView {
             // The pty buffers the line until the shell reads it.
             let mut line = pty.shell().quote_paths(&[run.to_path_buf()]);
             line.push('\r');
-            pty.write(line.into_bytes());
+            if let Err(err) = pty.write(line.into_bytes()) {
+                eprintln!("{err}");
+            }
         }
 
         let io = match events {
@@ -469,8 +478,10 @@ impl TerminalView {
     }
 
     fn write_to_pty(&self, bytes: Vec<u8>) {
-        if let Some(pty) = &self.pty {
-            pty.write(bytes);
+        if let Some(pty) = &self.pty
+            && let Err(err) = pty.write(bytes)
+        {
+            eprintln!("{err}");
         }
     }
 
@@ -692,7 +703,7 @@ impl TerminalView {
             action,
             button,
             any_button_pressed: self.reported_button.is_some(),
-            mods: keys::ghostty_mods(modifiers),
+            mods: keys::mods(modifiers),
             x,
             y,
         };

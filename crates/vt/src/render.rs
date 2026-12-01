@@ -593,6 +593,12 @@ fn push_utf8(out: &mut String, bytes: &[u8]) {
     }
 }
 
+impl Default for RenderState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for RenderState {
     fn drop(&mut self) {
         // SAFETY: These handles were successfully constructed and are freed exactly once.

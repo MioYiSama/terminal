@@ -13,15 +13,13 @@ mod images;
 mod keys;
 mod links;
 mod menu_button;
-mod pty;
 mod settings;
 mod settings_view;
-mod shell;
+mod shell_command;
 mod text_input;
 mod theme;
 mod utf16;
 mod view;
-mod vt;
 mod workspace;
 
 use std::path::Path;
