@@ -1,6 +1,5 @@
 //! Key, mouse and focus input encoders.
 
-use core::ffi::c_void;
 use core::{mem, ptr};
 
 use ghostty_sys::*;
@@ -93,14 +92,17 @@ impl KeyEncoder {
     pub fn new() -> Self {
         let mut encoder = ptr::null_mut();
         let mut event = ptr::null_mut();
+        // SAFETY: Constructors use the default allocator and distinct live output pointers.
         unsafe {
             assert_eq!(
-                ghostty_key_encoder_new(ptr::null(), &mut encoder),
-                GHOSTTY_SUCCESS
+                ghostty_key_encoder_new(ptr::null(), &raw mut encoder),
+                GHOSTTY_SUCCESS,
+                "ghostty_key_encoder_new failed"
             );
             assert_eq!(
-                ghostty_key_event_new(ptr::null(), &mut event),
-                GHOSTTY_SUCCESS
+                ghostty_key_event_new(ptr::null(), &raw mut event),
+                GHOSTTY_SUCCESS,
+                "ghostty_key_event_new failed"
             );
         }
         Self { encoder, event }
@@ -108,6 +110,8 @@ impl KeyEncoder {
 
     /// Encode a key using the terminal's current keyboard modes.
     pub fn encode(&mut self, terminal: &Terminal, input: &KeyInput, out: &mut Vec<u8>) {
+        // SAFETY: Encoder, event, and terminal handles are live; option and text pointers
+        // remain valid through encoding, and the event's text is cleared before return.
         unsafe {
             ghostty_key_encoder_set_from_terminal(self.encoder, terminal.raw);
             // Keys reach the encoder only when Alt should act as Meta (Option
@@ -117,7 +121,7 @@ impl KeyEncoder {
             ghostty_key_encoder_set(
                 self.encoder,
                 GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
-                &option_as_alt as *const _ as *const c_void,
+                (&raw const option_as_alt).cast(),
             );
             ghostty_key_event_set_action(self.event, input.action.raw());
             ghostty_key_event_set_key(self.event, input.key);
@@ -136,10 +140,11 @@ impl KeyEncoder {
                 input.unshifted.map_or(0, |c| c as u32),
             );
         }
-        encode_into(out, |buf, len, written| unsafe {
-            ghostty_key_encoder_encode(self.encoder, self.event, buf, len, written)
+        encode_into(out, |buf, len, written| {
+            // SAFETY: The handles are live and encode_into supplies a writable buffer of len bytes and output length.
+            unsafe { ghostty_key_encoder_encode(self.encoder, self.event, buf, len, written) }
         });
-        // The event borrows `text`; clear it so no dangling pointer remains.
+        // SAFETY: The event is live; clear its borrowed text before input can expire.
         unsafe {
             ghostty_key_event_set_utf8(self.event, GhosttyString::default());
         }
@@ -148,6 +153,7 @@ impl KeyEncoder {
 
 impl Drop for KeyEncoder {
     fn drop(&mut self) {
+        // SAFETY: The event and encoder were constructed successfully and are freed exactly once.
         unsafe {
             ghostty_key_event_free(self.event);
             ghostty_key_encoder_free(self.encoder);
@@ -186,21 +192,24 @@ impl MouseEncoder {
     pub fn new() -> Self {
         let mut encoder = ptr::null_mut();
         let mut event = ptr::null_mut();
+        // SAFETY: Constructors use the default allocator and distinct live output pointers.
         unsafe {
             assert_eq!(
-                ghostty_mouse_encoder_new(ptr::null(), &mut encoder),
-                GHOSTTY_SUCCESS
+                ghostty_mouse_encoder_new(ptr::null(), &raw mut encoder),
+                GHOSTTY_SUCCESS,
+                "ghostty_mouse_encoder_new failed"
             );
             assert_eq!(
-                ghostty_mouse_event_new(ptr::null(), &mut event),
-                GHOSTTY_SUCCESS
+                ghostty_mouse_event_new(ptr::null(), &raw mut event),
+                GHOSTTY_SUCCESS,
+                "ghostty_mouse_event_new failed"
             );
             // Only report motion when the pointer enters a new cell.
             let track_last_cell = true;
             ghostty_mouse_encoder_set(
                 encoder,
                 GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL,
-                &track_last_cell as *const bool as *const c_void,
+                (&raw const track_last_cell).cast(),
             );
         }
         Self { encoder, event }
@@ -224,17 +233,18 @@ impl MouseEncoder {
             padding_right: size.padding,
             padding_left: size.padding,
         };
+        // SAFETY: The handles are live and the size and bool option pointers reference live values of the documented types.
         unsafe {
             ghostty_mouse_encoder_set_from_terminal(self.encoder, terminal.raw);
             ghostty_mouse_encoder_set(
                 self.encoder,
                 GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
-                &size as *const _ as *const c_void,
+                (&raw const size).cast(),
             );
             ghostty_mouse_encoder_set(
                 self.encoder,
                 GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED,
-                &input.any_button_pressed as *const bool as *const c_void,
+                (&raw const input.any_button_pressed).cast(),
             );
             ghostty_mouse_event_set_action(self.event, input.action.raw());
             match input.button {
@@ -250,14 +260,16 @@ impl MouseEncoder {
                 },
             );
         }
-        encode_into(out, |buf, len, written| unsafe {
-            ghostty_mouse_encoder_encode(self.encoder, self.event, buf, len, written)
+        encode_into(out, |buf, len, written| {
+            // SAFETY: The handles are live and encode_into supplies a writable buffer of len bytes and output length.
+            unsafe { ghostty_mouse_encoder_encode(self.encoder, self.event, buf, len, written) }
         });
     }
 }
 
 impl Drop for MouseEncoder {
     fn drop(&mut self) {
+        // SAFETY: The event and encoder were constructed successfully and are freed exactly once.
         unsafe {
             ghostty_mouse_event_free(self.event);
             ghostty_mouse_encoder_free(self.encoder);
@@ -272,8 +284,9 @@ pub fn encode_focus(focused: bool, out: &mut Vec<u8>) {
     } else {
         GHOSTTY_FOCUS_LOST
     };
-    encode_into(out, |buf, len, written| unsafe {
-        ghostty_focus_encode(event, buf, len, written)
+    encode_into(out, |buf, len, written| {
+        // SAFETY: encode_into supplies a writable buffer of len bytes and an output length.
+        unsafe { ghostty_focus_encode(event, buf, len, written) }
     });
 }
 
@@ -285,13 +298,13 @@ fn encode_into(
 ) {
     let mut buf = [0u8; 128];
     let mut written = 0usize;
-    match encode(buf.as_mut_ptr(), buf.len(), &mut written) {
+    match encode(buf.as_mut_ptr(), buf.len(), &raw mut written) {
         GHOSTTY_SUCCESS => out.extend_from_slice(&buf[..written]),
         GHOSTTY_OUT_OF_SPACE => {
             let start = out.len();
             out.resize(start + written, 0);
             let mut written2 = 0usize;
-            if encode(out[start..].as_mut_ptr(), written, &mut written2) == GHOSTTY_SUCCESS {
+            if encode(out[start..].as_mut_ptr(), written, &raw mut written2) == GHOSTTY_SUCCESS {
                 out.truncate(start + written2);
             } else {
                 out.truncate(start);

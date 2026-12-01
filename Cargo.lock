@@ -4902,6 +4902,7 @@ dependencies = [
 name = "terminal"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "catppuccin",
  "dirs 7.0.0",
  "embed-resource",

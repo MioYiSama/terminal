@@ -3,6 +3,7 @@
 //! by the view (pointer input) and the element (painting).
 
 use gpui::{Bounds, Pixels, Point, point, px, size};
+use pty::PtySize;
 
 use crate::vt::{GesturePoint, Scrollbar, SurfaceSize};
 
@@ -54,6 +55,18 @@ impl GridLayout {
     /// device pixels, so these are exact.
     pub fn device(&self, value: Pixels) -> u32 {
         (f32::from(value) * self.scale).round() as u32
+    }
+
+    /// The grid in cells and device pixels, as the pty reports it to the
+    /// program. Pixel sizes saturate at `u16::MAX`.
+    pub fn pty_size(&self) -> PtySize {
+        let device = |value| u16::try_from(self.device(value)).unwrap_or(u16::MAX);
+        PtySize {
+            rows: self.rows,
+            cols: self.cols,
+            pixel_width: self.cols.saturating_mul(device(self.cell_width)),
+            pixel_height: self.rows.saturating_mul(device(self.line_height)),
+        }
     }
 
     /// A device-pixel length as a logical one.

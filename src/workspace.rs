@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use gpui::{
-    Action, Context, Entity, Focusable, MouseButton, Pixels, SharedString, Subscription, Window, actions, div,
-    prelude::*, px,
+    Action, Context, Entity, Focusable, MouseButton, Pixels, SharedString, Subscription, Window,
+    actions, div, prelude::*, px,
 };
 
 use crate::menu_button::{self, MenuButton};
@@ -13,7 +13,10 @@ use crate::settings::Settings;
 use crate::theme::UiColors;
 use crate::view::{TerminalEvent, TerminalView};
 
-actions!(workspace, [NewTab, CloseTab, NextTab, PreviousTab, ActivateLastTab]);
+actions!(
+    workspace,
+    [NewTab, CloseTab, NextTab, PreviousTab, ActivateLastTab]
+);
 
 /// Activate the tab at this index; ignored past the last tab.
 #[derive(Clone, PartialEq, Action)]
@@ -40,7 +43,12 @@ pub struct Workspace {
 
 impl Workspace {
     /// A window with one tab whose shell starts in `cwd` and runs `run`.
-    pub fn new(cwd: Option<&Path>, run: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        cwd: Option<&Path>,
+        run: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut workspace = Self {
             tabs: Vec::new(),
             active: 0,
@@ -60,7 +68,13 @@ impl Workspace {
         self.push_tab(cwd.as_deref(), None, window, cx);
     }
 
-    fn push_tab(&mut self, cwd: Option<&Path>, run: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) {
+    fn push_tab(
+        &mut self,
+        cwd: Option<&Path>,
+        run: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.new(|cx| TerminalView::new(cwd, run, window, cx));
         let subscription = cx.subscribe_in(&view, window, Self::terminal_event);
         self.tabs.push(Tab {
@@ -77,7 +91,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ix) = self.tabs.iter().position(|tab| tab.view == *view) else {
+        let Some(ix) = self.position(view) else {
             return;
         };
         match event {
@@ -88,6 +102,36 @@ impl Workspace {
                 cx.notify();
             }
             TerminalEvent::Exited => self.close_tab(ix, window, cx),
+        }
+    }
+
+    /// Index of the tab showing `view`, if it is still open.
+    fn position(&self, view: &Entity<TerminalView>) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.view == *view)
+    }
+
+    /// Activate the tab showing `view`. Tab bar listeners identify tabs by
+    /// view, since tabs may close before the bar is drawn again.
+    fn activate_view(
+        &mut self,
+        view: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ix) = self.position(view) {
+            self.activate(ix, window, cx);
+        }
+    }
+
+    /// Close the tab showing `view`, if it is still open.
+    fn close_view(
+        &mut self,
+        view: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ix) = self.position(view) {
+            self.close_tab(ix, window, cx);
         }
     }
 
@@ -138,8 +182,9 @@ impl Workspace {
     }
 
     fn render_tab_bar(&self, colors: UiColors, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = (0..self.tabs.len()).map(|ix| {
+        let tabs = self.tabs.iter().enumerate().map(|(ix, tab)| {
             let active = ix == self.active;
+            let view = &tab.view;
             let close = div()
                 .id("close")
                 .flex_none()
@@ -149,10 +194,13 @@ impl Workspace {
                 .size(px(18.))
                 .rounded_sm()
                 .hover(|style| style.bg(colors.hover))
-                .on_click(cx.listener(move |workspace, _, window, cx| {
-                    // Keep the click from activating the tab being closed.
-                    cx.stop_propagation();
-                    workspace.close_tab(ix, window, cx)
+                .on_click(cx.listener({
+                    let view = view.clone();
+                    move |workspace, _, window, cx| {
+                        // Keep the click from activating the tab being closed.
+                        cx.stop_propagation();
+                        workspace.close_view(&view, window, cx);
+                    }
                 }))
                 .child("×");
             div()
@@ -176,14 +224,24 @@ impl Workspace {
                             .hover(|style| style.bg(colors.border))
                     }
                 })
-                .on_click(cx.listener(move |workspace, _, window, cx| {
-                    workspace.activate(ix, window, cx)
+                .on_click(cx.listener({
+                    let view = view.clone();
+                    move |workspace, _, window, cx| workspace.activate_view(&view, window, cx)
                 }))
                 .on_mouse_up(
                     MouseButton::Middle,
-                    cx.listener(move |workspace, _, window, cx| workspace.close_tab(ix, window, cx)),
+                    cx.listener({
+                        let view = view.clone();
+                        move |workspace, _, window, cx| workspace.close_view(&view, window, cx)
+                    }),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(self.title(ix, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(self.title(ix, cx)),
+                )
                 .child(close)
         });
         let new_tab = div()
@@ -222,23 +280,27 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(|workspace, _: &NewTab, window, cx| workspace.new_tab(window, cx)))
+            .on_action(
+                cx.listener(|workspace, _: &NewTab, window, cx| workspace.new_tab(window, cx)),
+            )
             .on_action(cx.listener(|workspace, _: &CloseTab, window, cx| {
-                workspace.close_tab(workspace.active, window, cx)
+                workspace.close_tab(workspace.active, window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &NextTab, window, cx| {
-                workspace.cycle(true, window, cx)
-            }))
+            .on_action(
+                cx.listener(|workspace, _: &NextTab, window, cx| workspace.cycle(true, window, cx)),
+            )
             .on_action(cx.listener(|workspace, _: &PreviousTab, window, cx| {
-                workspace.cycle(false, window, cx)
+                workspace.cycle(false, window, cx);
             }))
-            .on_action(cx.listener(|workspace, &ActivateTab(ix): &ActivateTab, window, cx| {
-                if ix < workspace.tabs.len() {
-                    workspace.activate(ix, window, cx)
-                }
-            }))
+            .on_action(
+                cx.listener(|workspace, &ActivateTab(ix): &ActivateTab, window, cx| {
+                    if ix < workspace.tabs.len() {
+                        workspace.activate(ix, window, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &ActivateLastTab, window, cx| {
-                workspace.activate(workspace.tabs.len() - 1, window, cx)
+                workspace.activate(workspace.tabs.len() - 1, window, cx);
             }))
             .child(self.render_tab_bar(colors, cx))
             .child(

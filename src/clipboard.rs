@@ -50,12 +50,33 @@ pub fn save_image(image: &Image) -> io::Result<PathBuf> {
         ImageFormat::Webp => (Cow::Borrowed(&image.bytes), "webp"),
         ImageFormat::Gif => (Cow::Borrowed(&image.bytes), "gif"),
         ImageFormat::Svg => (Cow::Borrowed(&image.bytes), "svg"),
-        ImageFormat::Tiff => (Cow::Owned(to_png(&image.bytes, image::ImageFormat::Tiff)?), "png"),
-        ImageFormat::Bmp => (Cow::Owned(to_png(&image.bytes, image::ImageFormat::Bmp)?), "png"),
-        ImageFormat::Ico => (Cow::Owned(to_png(&image.bytes, image::ImageFormat::Ico)?), "png"),
-        ImageFormat::Pnm => (Cow::Owned(to_png(&image.bytes, image::ImageFormat::Pnm)?), "png"),
+        ImageFormat::Tiff => (
+            Cow::Owned(to_png(&image.bytes, image::ImageFormat::Tiff)?),
+            "png",
+        ),
+        ImageFormat::Bmp => (
+            Cow::Owned(to_png(&image.bytes, image::ImageFormat::Bmp)?),
+            "png",
+        ),
+        ImageFormat::Ico => (
+            Cow::Owned(to_png(&image.bytes, image::ImageFormat::Ico)?),
+            "png",
+        ),
+        ImageFormat::Pnm => (
+            Cow::Owned(to_png(&image.bytes, image::ImageFormat::Pnm)?),
+            "png",
+        ),
     };
+    // Not `/tmp` on Linux: a shared directory there may belong to another
+    // user. The macOS and Windows temporary directories are per user.
     let dir = dirs::runtime_dir()
+        .or_else(|| {
+            if cfg!(any(target_os = "macos", windows)) {
+                None
+            } else {
+                dirs::cache_dir()
+            }
+        })
         .unwrap_or_else(std::env::temp_dir)
         .join("terminal-clipboard");
     std::fs::create_dir_all(&dir)?;

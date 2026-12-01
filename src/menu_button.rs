@@ -3,9 +3,7 @@
 //! terminal windows show them in a dropdown behind a button at the left end
 //! of the tab bar.
 
-use gpui::{
-    Context, MouseButton, OwnedMenuItem, Render, Window, deferred, div, prelude::*, px,
-};
+use gpui::{Context, MouseButton, OwnedMenuItem, Render, Window, deferred, div, prelude::*, px};
 
 use crate::settings::Settings;
 use crate::theme::UiColors;
@@ -62,52 +60,61 @@ impl MenuButton {
             // Capture phase: runs before the button's own handler, which
             // then sees the menu as it was rendered and keeps it closed.
             .on_mouse_down_out(cx.listener(|button, _, _, cx| button.set_open(false, cx)))
-            .children(Self::items(cx).into_iter().enumerate().filter_map(|(ix, item)| {
-                match item {
-                    OwnedMenuItem::Separator => Some(
-                        div()
-                            .id(ix)
-                            .my_1()
-                            .h(px(1.))
-                            .bg(colors.border)
-                            .into_any_element(),
-                    ),
-                    OwnedMenuItem::Action { name, action, .. } => {
-                        let shortcut = window
-                            .highest_precedence_binding_for_action(action.as_ref())
-                            .map(|binding| {
-                                binding
-                                    .keystrokes()
-                                    .iter()
-                                    .map(|keystroke| keystroke.display(cx.platform_info().os).to_string())
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            });
-                        Some(
-                            div()
-                                .id(ix)
-                                .flex()
-                                .justify_between()
-                                .gap_6()
-                                .px_2()
-                                .py(px(3.))
-                                .rounded_sm()
-                                .hover(|style| style.bg(colors.hover))
-                                .on_click(cx.listener(move |button, _, window, cx| {
-                                    button.set_open(false, cx);
-                                    window.dispatch_action(action.boxed_clone(), cx);
-                                }))
-                                .child(name)
-                                .children(
-                                    shortcut.map(|keys| div().text_color(colors.muted).child(keys)),
+            .children(
+                Self::items(cx)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(ix, item)| {
+                        match item {
+                            OwnedMenuItem::Separator => Some(
+                                div()
+                                    .id(ix)
+                                    .my_1()
+                                    .h(px(1.))
+                                    .bg(colors.border)
+                                    .into_any_element(),
+                            ),
+                            OwnedMenuItem::Action { name, action, .. } => {
+                                let shortcut = window
+                                    .highest_precedence_binding_for_action(action.as_ref())
+                                    .map(|binding| {
+                                        binding
+                                            .keystrokes()
+                                            .iter()
+                                            .map(|keystroke| {
+                                                keystroke.display(cx.platform_info().os).to_string()
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join(" ")
+                                    });
+                                Some(
+                                    div()
+                                        .id(ix)
+                                        .flex()
+                                        .justify_between()
+                                        .gap_6()
+                                        .px_2()
+                                        .py(px(3.))
+                                        .rounded_sm()
+                                        .hover(|style| style.bg(colors.hover))
+                                        .on_click(cx.listener(move |button, _, window, cx| {
+                                            button.set_open(false, cx);
+                                            window.dispatch_action(action.boxed_clone(), cx);
+                                        }))
+                                        .child(name)
+                                        .children(
+                                            shortcut.map(|keys| {
+                                                div().text_color(colors.muted).child(keys)
+                                            }),
+                                        )
+                                        .into_any_element(),
                                 )
-                                .into_any_element(),
-                        )
-                    }
-                    // Submenus and OS-provided menus are unused here.
-                    OwnedMenuItem::Submenu(_) | OwnedMenuItem::SystemMenu(_) => None,
-                }
-            }))
+                            }
+                            // Submenus and OS-provided menus are unused here.
+                            OwnedMenuItem::Submenu(_) | OwnedMenuItem::SystemMenu(_) => None,
+                        }
+                    }),
+            )
     }
 }
 

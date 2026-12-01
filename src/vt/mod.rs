@@ -136,16 +136,18 @@ unsafe extern "C" fn on_write_pty(
     data: *const u8,
     len: usize,
 ) {
-    let effects = unsafe { &mut *(userdata as *mut Effects) };
+    // SAFETY: userdata is the Effects allocation registered by Terminal::new and lives through callbacks.
+    let effects = unsafe { &mut *userdata.cast::<Effects>() };
     if len > 0 {
-        effects
-            .pty_out
-            .extend_from_slice(unsafe { slice::from_raw_parts(data, len) });
+        // SAFETY: libghostty provides len readable bytes when len is nonzero.
+        let bytes = unsafe { slice::from_raw_parts(data, len) };
+        effects.pty_out.extend_from_slice(bytes);
     }
 }
 
 unsafe extern "C" fn on_title_changed(_terminal: GhosttyTerminal, userdata: *mut c_void) {
-    unsafe { (*(userdata as *mut Effects)).title_changed = true };
+    // SAFETY: userdata is the live Effects allocation registered by Terminal::new.
+    unsafe { (*userdata.cast::<Effects>()).title_changed = true };
 }
 
 unsafe extern "C" fn on_size(
@@ -153,14 +155,22 @@ unsafe extern "C" fn on_size(
     userdata: *mut c_void,
     out: *mut GhosttySizeReportSize,
 ) -> bool {
-    unsafe { *out = (*(userdata as *mut Effects)).size };
+    // SAFETY: The terminal supplies its live Effects userdata and a writable size output.
+    unsafe {
+        let size = (*userdata.cast::<Effects>()).size;
+        if size.columns == 0 {
+            return false;
+        }
+        *out = size;
+    }
     true
 }
 
 impl Terminal {
     pub fn new(cols: u16, rows: u16) -> Self {
         let mut raw: GhosttyTerminal = ptr::null_mut();
-        let result = unsafe { ghostty_terminal_new(ptr::null(), &mut raw, cols, rows) };
+        // SAFETY: The constructor uses the default allocator and writes to the live raw local.
+        let result = unsafe { ghostty_terminal_new(ptr::null(), &raw mut raw, cols, rows) };
         assert_eq!(result, GHOSTTY_SUCCESS, "ghostty_terminal_new failed");
 
         let effects = Box::into_raw(Box::new(Effects::default()));
@@ -172,8 +182,14 @@ impl Terminal {
             *mut c_void,
             *mut GhosttySizeReportSize,
         ) -> bool = on_size;
+        // SAFETY: raw is live; userdata outlives it, callback signatures match their options,
+        // and each other option points to the documented type for the duration of the call.
         unsafe {
-            ghostty_terminal_set(raw, GHOSTTY_TERMINAL_OPT_USERDATA, effects as *const c_void);
+            ghostty_terminal_set(
+                raw,
+                GHOSTTY_TERMINAL_OPT_USERDATA,
+                effects.cast::<c_void>().cast_const(),
+            );
             ghostty_terminal_set(
                 raw,
                 GHOSTTY_TERMINAL_OPT_WRITE_PTY,
@@ -190,7 +206,7 @@ impl Terminal {
             ghostty_terminal_set(
                 raw,
                 GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-                &SCROLLBACK_MAX_BYTES as *const usize as *const c_void,
+                ptr::from_ref(&SCROLLBACK_MAX_BYTES).cast(),
             );
             // ConPTY repaints its own scrollback-less screen after a resize;
             // pulling history rows back into view would make the two disagree
@@ -199,7 +215,7 @@ impl Terminal {
             ghostty_terminal_set(
                 raw,
                 GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK,
-                &false as *const bool as *const c_void,
+                ptr::from_ref(&false).cast(),
             );
             // Grapheme clustering (mode 2027) on by default, as in Ghostty:
             // emoji sequences and modifiers occupy one cell instead of several.
@@ -210,7 +226,7 @@ impl Terminal {
             ghostty_terminal_set(
                 raw,
                 GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,
-                &grapheme_cluster as *const _ as *const c_void,
+                (&raw const grapheme_cluster).cast(),
             );
             // Kitty graphics, configured like Ghostty: its storage limit,
             // and every transmission medium, temporary files only from the
@@ -218,13 +234,13 @@ impl Terminal {
             ghostty_terminal_set(
                 raw,
                 GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
-                &KITTY_IMAGE_STORAGE_LIMIT as *const u64 as *const c_void,
+                ptr::from_ref(&KITTY_IMAGE_STORAGE_LIMIT).cast(),
             );
             for option in [
                 GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE,
                 GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM,
             ] {
-                ghostty_terminal_set(raw, option, &true as *const bool as *const c_void);
+                ghostty_terminal_set(raw, option, ptr::from_ref(&true).cast());
             }
             let temp_dir = std::env::temp_dir();
             let temp_dir = temp_dir.to_string_lossy();
@@ -235,7 +251,7 @@ impl Terminal {
             ghostty_terminal_set(
                 raw,
                 GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE,
-                &temp_dir as *const GhosttyString as *const c_void,
+                (&raw const temp_dir).cast(),
             );
         }
         Self {
@@ -252,6 +268,7 @@ impl Terminal {
 
     /// Feed program output through the VT parser.
     pub fn vt_write(&mut self, data: &[u8]) {
+        // SAFETY: self owns the terminal and data points to data.len() readable bytes.
         unsafe { ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len()) };
     }
 
@@ -267,16 +284,18 @@ impl Terminal {
             return None;
         }
         let mut title = GhosttyString::default();
+        // SAFETY: TITLE writes a GhosttyString to a live local and self owns the terminal.
         let result = unsafe {
             ghostty_terminal_get(
                 self.raw,
                 GHOSTTY_TERMINAL_DATA_TITLE,
-                &mut title as *mut _ as *mut c_void,
+                (&raw mut title).cast(),
             )
         };
         if result != GHOSTTY_SUCCESS || title.ptr.is_null() {
             return Some(String::new());
         }
+        // SAFETY: On success the non-null title is borrowed from the live terminal for title.len bytes.
         let bytes = unsafe { slice::from_raw_parts(title.ptr, title.len) };
         Some(String::from_utf8_lossy(bytes).into_owned())
     }
@@ -286,16 +305,14 @@ impl Terminal {
     /// checked: over SSH this can be a remote path.
     pub fn pwd(&self) -> Option<PathBuf> {
         let mut pwd = GhosttyString::default();
+        // SAFETY: PWD writes a GhosttyString to a live local and self owns the terminal.
         let result = unsafe {
-            ghostty_terminal_get(
-                self.raw,
-                GHOSTTY_TERMINAL_DATA_PWD,
-                &mut pwd as *mut _ as *mut c_void,
-            )
+            ghostty_terminal_get(self.raw, GHOSTTY_TERMINAL_DATA_PWD, (&raw mut pwd).cast())
         };
         if result != GHOSTTY_SUCCESS || pwd.ptr.is_null() {
             return None;
         }
+        // SAFETY: On success the non-null string is borrowed from the live terminal for pwd.len bytes.
         let bytes = unsafe { slice::from_raw_parts(pwd.ptr, pwd.len) };
         parse_pwd(str::from_utf8(bytes).ok()?)
     }
@@ -308,22 +325,20 @@ impl Terminal {
         let options = [
             (
                 GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
-                &foreground as *const _ as *const c_void,
+                (&raw const foreground).cast(),
             ),
             (
                 GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
-                &background as *const _ as *const c_void,
+                (&raw const background).cast(),
             ),
             (
                 GHOSTTY_TERMINAL_OPT_COLOR_CURSOR,
-                &cursor as *const _ as *const c_void,
+                (&raw const cursor).cast(),
             ),
-            (
-                GHOSTTY_TERMINAL_OPT_COLOR_PALETTE,
-                palette.as_ptr() as *const c_void,
-            ),
+            (GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette.as_ptr().cast()),
         ];
         for (option, value) in options {
+            // SAFETY: Each option is paired with its documented RGB or palette data, alive for the call.
             unsafe { ghostty_terminal_set(self.raw, option, value) };
         }
     }
@@ -335,13 +350,17 @@ impl Terminal {
             cell_width,
             cell_height,
         };
+        // SAFETY: self owns the live terminal; size arguments are passed by value.
         unsafe { ghostty_terminal_resize(self.raw, cols, rows, cell_width, cell_height) };
     }
 
-    fn get<T: Default>(&self, data: GhosttyTerminalData) -> Option<T> {
+    /// # Safety
+    /// `T` must be the output type libghostty documents for `data`.
+    unsafe fn get<T: Default>(&self, data: GhosttyTerminalData) -> Option<T> {
         let mut out = T::default();
+        // SAFETY: The caller guarantees the output type; self owns the terminal and out is exclusive.
         let result =
-            unsafe { ghostty_terminal_get(self.raw, data, &mut out as *mut T as *mut c_void) };
+            unsafe { ghostty_terminal_get(self.raw, data, ptr::from_mut(&mut out).cast()) };
         (result == GHOSTTY_SUCCESS).then_some(out)
     }
 
@@ -351,27 +370,28 @@ impl Terminal {
             mode: mode & 0x7FFF,
             value: false,
         };
+        // SAFETY: MODE takes a writable GhosttyTerminalModeConfig and self owns the terminal.
         let result = unsafe {
             ghostty_terminal_get(
                 self.raw,
                 GHOSTTY_TERMINAL_DATA_MODE,
-                &mut config as *mut _ as *mut c_void,
+                (&raw mut config).cast(),
             )
         };
         result == GHOSTTY_SUCCESS && config.value
     }
 
     pub fn mouse_tracking(&self) -> bool {
-        self.get::<bool>(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING)
-            .unwrap_or(false)
+        // SAFETY: MOUSE_TRACKING outputs bool.
+        unsafe { self.get::<bool>(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING) }.unwrap_or(false)
     }
 
     /// The pointer shape the program asked for (OSC 22). While a program
     /// tracks the mouse without asking for one it is the arrow: Ghostty
     /// switches to it when tracking starts, libghostty leaves that to hosts.
     pub fn mouse_shape(&self) -> GhosttyMouseShape {
-        let shape = self
-            .get::<GhosttyMouseShape>(GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE)
+        // SAFETY: MOUSE_SHAPE outputs GhosttyMouseShape.
+        let shape = unsafe { self.get::<GhosttyMouseShape>(GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE) }
             .unwrap_or(GHOSTTY_MOUSE_SHAPE_TEXT);
         if shape == GHOSTTY_MOUSE_SHAPE_TEXT && self.mouse_tracking() {
             GHOSTTY_MOUSE_SHAPE_DEFAULT
@@ -381,7 +401,8 @@ impl Terminal {
     }
 
     pub fn alternate_screen(&self) -> bool {
-        self.get::<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN)
+        // SAFETY: ACTIVE_SCREEN outputs GhosttyTerminalScreen.
+        (unsafe { self.get::<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN) })
             == Some(GHOSTTY_TERMINAL_SCREEN_ALTERNATE)
     }
 
@@ -398,9 +419,9 @@ impl Terminal {
     }
 
     fn kitty_keyboard_flag(&self, flag: u32) -> bool {
-        let flags = self
-            .get::<u8>(GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS)
-            .unwrap_or(0);
+        // SAFETY: KITTY_KEYBOARD_FLAGS outputs uint8_t.
+        let flags =
+            unsafe { self.get::<u8>(GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS) }.unwrap_or(0);
         flags & flag as u8 != 0
     }
 
@@ -410,6 +431,7 @@ impl Terminal {
             tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
             value: GhosttyTerminalScrollViewportValue { delta },
         };
+        // SAFETY: self owns the live terminal and scroll's union member matches its tag.
         unsafe { ghostty_terminal_scroll_viewport(self.raw, scroll) };
     }
 
@@ -420,16 +442,20 @@ impl Terminal {
             tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
             value: GhosttyTerminalScrollViewportValue { row: row as usize },
         };
+        // SAFETY: self owns the live terminal and scroll's union member matches its tag.
         unsafe { ghostty_terminal_scroll_viewport(self.raw, scroll) };
     }
 
     pub fn scrollbar(&self) -> Scrollbar {
-        self.get::<GhosttyTerminalScrollbar>(GHOSTTY_TERMINAL_DATA_SCROLLBAR)
-            .map_or(Scrollbar::default(), |bar| Scrollbar {
+        // SAFETY: SCROLLBAR outputs GhosttyTerminalScrollbar.
+        unsafe { self.get::<GhosttyTerminalScrollbar>(GHOSTTY_TERMINAL_DATA_SCROLLBAR) }.map_or(
+            Scrollbar::default(),
+            |bar| Scrollbar {
                 total: bar.total,
                 offset: bar.offset,
                 len: bar.len,
-            })
+            },
+        )
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -437,6 +463,7 @@ impl Terminal {
             tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
             value: GhosttyTerminalScrollViewportValue { delta: 0 },
         };
+        // SAFETY: self owns the live terminal and scroll's union member matches its tag.
         unsafe { ghostty_terminal_scroll_viewport(self.raw, scroll) };
     }
 
@@ -450,7 +477,8 @@ impl Terminal {
             },
         };
         let mut out = GhosttyGridRef::default();
-        let result = unsafe { ghostty_terminal_grid_ref(self.raw, point, &mut out) };
+        // SAFETY: self owns the terminal, point has a viewport coordinate, and out is writable.
+        let result = unsafe { ghostty_terminal_grid_ref(self.raw, point, &raw mut out) };
         (result == GHOSTTY_SUCCESS).then_some(out)
     }
 
@@ -458,14 +486,18 @@ impl Terminal {
     pub fn hyperlink_at(&self, x: u16, y: u16) -> Option<String> {
         let grid_ref = self.viewport_ref(x, y)?;
         let mut len = 0usize;
-        let result =
-            unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, ptr::null_mut(), 0, &mut len) };
+        // SAFETY: grid_ref belongs to the unmodified terminal; a null buffer with length zero queries size.
+        let result = unsafe {
+            ghostty_grid_ref_hyperlink_uri(&raw const grid_ref, ptr::null_mut(), 0, &raw mut len)
+        };
         if result != GHOSTTY_OUT_OF_SPACE {
             return None;
         }
         let mut uri = vec![0u8; len];
-        let result =
-            unsafe { ghostty_grid_ref_hyperlink_uri(&grid_ref, uri.as_mut_ptr(), len, &mut len) };
+        // SAFETY: grid_ref is still valid and uri contains len writable bytes; len is a live output.
+        let result = unsafe {
+            ghostty_grid_ref_hyperlink_uri(&raw const grid_ref, uri.as_mut_ptr(), len, &raw mut len)
+        };
         (result == GHOSTTY_SUCCESS && len > 0).then(|| {
             uri.truncate(len);
             String::from_utf8_lossy(&uri).into_owned()
@@ -480,12 +512,15 @@ impl Terminal {
             mime: GhosttyString,
             writer: GhosttyWriter,
         ) -> bool {
-            let text = unsafe { &*(userdata as *const &str) };
+            // SAFETY: paste registers a pointer to text_ref, which stays live during the synchronous callback.
+            let text = unsafe { &*userdata.cast::<&str>() };
+            // SAFETY: libghostty passes a valid MIME string for the duration of the callback.
             let mime = unsafe { slice::from_raw_parts(mime.ptr, mime.len) };
             if mime != b"text/plain" {
                 return false;
             }
             match writer.write {
+                // SAFETY: writer is supplied by libghostty; text supplies text.len() readable bytes.
                 Some(write) => unsafe { write(writer.userdata, text.as_ptr(), text.len()) },
                 None => false,
             }
@@ -505,12 +540,13 @@ impl Terminal {
             mimes_len: mimes.len(),
             reader: GhosttyMimeReader {
                 read: Some(read),
-                userdata: &text_ref as *const &str as *mut c_void,
+                userdata: (&raw const text_ref).cast_mut().cast(),
             },
             allow_unsafe,
         };
         let mut pasted = false;
-        match unsafe { ghostty_terminal_paste(self.raw, &paste, &mut pasted) } {
+        // SAFETY: The terminal and all paste inputs remain live throughout the synchronous call; pasted is writable.
+        match unsafe { ghostty_terminal_paste(self.raw, &raw const paste, &raw mut pasted) } {
             GHOSTTY_SUCCESS if pasted => PasteOutcome::Written,
             GHOSTTY_SUCCESS => PasteOutcome::Empty,
             GHOSTTY_REJECTED => PasteOutcome::Unsafe,
@@ -521,6 +557,7 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        // SAFETY: The gesture is freed against its live terminal before that terminal and its uniquely owned Effects.
         unsafe {
             // The gesture unpins its rows from the still-live terminal.
             self.gesture.free(self.raw);
@@ -574,9 +611,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn size_query_waits_for_resize() {
+        let mut terminal = Terminal::new(80, 24);
+        terminal.vt_write(b"\x1b[18t");
+        assert!(terminal.take_pty_output().is_empty());
+        terminal.resize(80, 24, 8, 16);
+        terminal.vt_write(b"\x1b[18t");
+        assert_eq!(terminal.take_pty_output(), b"\x1b[8;24;80t");
+    }
+
+    #[test]
     fn pwd_accepts_file_uris_and_bare_paths() {
         let pwd = |text: &str| parse_pwd(text).map(|path| path.to_string_lossy().into_owned());
-        assert_eq!(pwd("file://host/tmp/a%20b/%E6%96%87"), Some("/tmp/a b/文".into()));
+        assert_eq!(
+            pwd("file://host/tmp/a%20b/%E6%96%87"),
+            Some("/tmp/a b/文".into())
+        );
         assert_eq!(pwd("file:///tmp/100%"), Some("/tmp/100%".into()));
         assert_eq!(pwd("file:///C:/Users/me"), Some("C:/Users/me".into()));
         assert_eq!(pwd(r"C:\Users\me"), Some(r"C:\Users\me".into()));
@@ -617,7 +667,12 @@ mod tests {
             cell_height: 16,
             padding: 0,
         };
-        let at = |row: u16, y: f32| GesturePoint { col: 0, row, x: 0., y };
+        let at = |row: u16, y: f32| GesturePoint {
+            col: 0,
+            row,
+            x: 0.,
+            y,
+        };
         terminal.selection_press(&at(10, 168.), surface, 0);
         terminal.selection_drag(&at(5, 88.), surface, 80, false);
         assert!(!terminal.selection_autoscroll());

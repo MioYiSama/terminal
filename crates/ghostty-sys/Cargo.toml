@@ -13,3 +13,6 @@ doctest = false
 
 [build-dependencies]
 bindgen = "0.73"
+
+[lints]
+workspace = true

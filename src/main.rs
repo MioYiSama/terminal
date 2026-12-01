@@ -29,8 +29,8 @@ use std::path::Path;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, Pixels, Render, Size, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, actions, prelude::*, px, size,
+    App, Bounds, KeyBinding, Menu, MenuItem, Pixels, Render, Size, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
 use url::Url;
 
@@ -139,7 +139,10 @@ fn open_terminal_window(cwd: Option<&Path>, run: Option<&Path>, cx: &mut App) {
 fn open_files(urls: Vec<String>, cx: &mut App) -> bool {
     let mut opened = false;
     for url in urls {
-        let Some(path) = Url::parse(&url).ok().and_then(|url| url.to_file_path().ok()) else {
+        let Some(path) = Url::parse(&url)
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+        else {
             continue;
         };
         if path.is_dir() {
@@ -160,7 +163,11 @@ fn open_or_activate<V: Render>(
     window_size: Size<Pixels>,
     new: fn(&mut Window, &mut gpui::Context<V>) -> V,
 ) {
-    if let Some(handle) = cx.windows().iter().find_map(|window| window.downcast::<V>()) {
+    if let Some(handle) = cx
+        .windows()
+        .iter()
+        .find_map(|window| window.downcast::<V>())
+    {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
         return;
     }
@@ -219,10 +226,15 @@ fn main() {
         Settings::init(cx);
         bind_keys(cx);
         cx.on_action(|_: &About, cx| {
-            open_or_activate(cx, "about-title", size(px(420.), px(260.)), AboutView::new)
+            open_or_activate(cx, "about-title", size(px(420.), px(260.)), AboutView::new);
         });
         cx.on_action(|_: &OpenSettings, cx| {
-            open_or_activate(cx, "settings-title", size(px(720.), px(760.)), SettingsView::new)
+            open_or_activate(
+                cx,
+                "settings-title",
+                size(px(720.), px(760.)),
+                SettingsView::new,
+            );
         });
         cx.on_action(|_: &NewWindow, cx| open_terminal_window(None, None, cx));
         // Terminal windows close their tab; windows without tabs (About,

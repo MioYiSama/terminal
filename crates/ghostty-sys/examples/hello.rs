@@ -6,6 +6,11 @@ use core::ptr;
 use ghostty_sys::*;
 
 fn main() {
+    // SAFETY: every out-pointer is a live local; each handle is checked for
+    // GHOSTTY_SUCCESS before use and freed once, after its last use; the
+    // version string is static; `buf`/`len` are read only after
+    // `ghostty_formatter_format_alloc` succeeds and freed with the same
+    // (default) allocator.
     unsafe {
         println!(
             "headers {}, library {}",
@@ -15,7 +20,7 @@ fn main() {
 
         let mut terminal: GhosttyTerminal = ptr::null_mut();
         assert_eq!(
-            ghostty_terminal_new(ptr::null(), &mut terminal, 80, 24),
+            ghostty_terminal_new(ptr::null(), &raw mut terminal, 80, 24),
             GHOSTTY_SUCCESS
         );
 
@@ -24,14 +29,14 @@ fn main() {
 
         let mut formatter: GhosttyFormatter = ptr::null_mut();
         assert_eq!(
-            ghostty_formatter_terminal_new(ptr::null(), &mut formatter, terminal),
+            ghostty_formatter_terminal_new(ptr::null(), &raw mut formatter, terminal),
             GHOSTTY_SUCCESS
         );
 
         let mut buf: *mut u8 = ptr::null_mut();
         let mut len = 0usize;
         assert_eq!(
-            ghostty_formatter_format_alloc(formatter, ptr::null(), &mut buf, &mut len),
+            ghostty_formatter_format_alloc(formatter, ptr::null(), &raw mut buf, &raw mut len),
             GHOSTTY_SUCCESS
         );
         let screen = core::slice::from_raw_parts(buf, len);

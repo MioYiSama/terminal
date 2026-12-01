@@ -11,10 +11,11 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use futures::SinkExt;
 use futures::channel::mpsc::{Receiver, Sender, channel};
 use futures::executor::block_on;
-use pty::{Command, Killer, Master, PtySize};
+use pty::{Child, Command, Killer, Master, PtySize};
 
 use crate::shell::ShellKind;
 
@@ -71,15 +72,6 @@ impl Drop for KillOnDrop {
     }
 }
 
-fn pty_size(cols: u16, rows: u16, cell_width: u16, cell_height: u16) -> PtySize {
-    PtySize {
-        rows,
-        cols,
-        pixel_width: cols.saturating_mul(cell_width),
-        pixel_height: rows.saturating_mul(cell_height),
-    }
-}
-
 /// Whether the inherited variable `name` describes the terminal or multiplexer
 /// this app was launched from, e.g. a terminal pane in an editor. Programs
 /// detect their terminal from these before `TERM_PROGRAM`, so passed on they
@@ -120,11 +112,8 @@ impl Pty {
     pub fn spawn(
         program: Option<&str>,
         cwd: Option<&Path>,
-        cols: u16,
-        rows: u16,
-        cell_width: u16,
-        cell_height: u16,
-    ) -> Result<(Self, Receiver<PtyEvent>), String> {
+        size: PtySize,
+    ) -> anyhow::Result<(Self, Receiver<PtyEvent>)> {
         let mut cmd = program.map_or_else(Command::default_shell, Command::new);
         for (name, _) in std::env::vars_os() {
             if name.to_str().is_some_and(describes_another_terminal) {
@@ -155,21 +144,58 @@ impl Pty {
         }
 
         let shell = ShellKind::of(&cmd.program());
-        let (master, mut child) = pty::spawn(&cmd, pty_size(cols, rows, cell_width, cell_height))
-            .map_err(|e| format!("spawn shell: {e}"))?;
+        let (master, mut child) = pty::spawn(&cmd, size).context("spawn shell")?;
         let killer = child.killer();
         let mut guard = KillOnDrop(Some(killer.clone()));
 
-        let mut reader = master.reader().map_err(|e| format!("pty reader: {e}"))?;
-        let mut writer = master.writer().map_err(|e| format!("pty writer: {e}"))?;
         let (mut events_tx, events_rx) = channel::<PtyEvent>(OUTPUT_QUEUE);
         let (reader_done_tx, reader_done_rx) = mpsc::channel::<()>();
-
-        // Output, then `Exited` at EOF. Either this or the waiter reports
-        // the exit; the consumer stops at the first.
+        // Output, then `Exited` at EOF. Either the reader or the waiter
+        // reports the exit; the consumer stops at the first.
         let mut output_tx: Sender<PtyEvent> = events_tx.clone();
         let reader_progress = Arc::new(ReaderProgress::default());
         let progress = reader_progress.clone();
+
+        // ConPTY keeps the output pipe open after the shell exits, so exit is
+        // detected by waiting on the child. Output the shell wrote before
+        // exiting may still be in flight: let the reader drain it first, so
+        // `Exited` comes after it. Give up once the pty stays quiet, but not
+        // while the reader is only waiting for the UI to catch up.
+        //
+        // Started first, and handed the child only once running, so that
+        // every later failure leaves the child (killed by `guard`) to be
+        // reaped here.
+        let (child_tx, child_rx) = mpsc::channel::<Child>();
+        let waiter = thread::Builder::new()
+            .name("pty-waiter".into())
+            .spawn(move || {
+                let Ok(mut child) = child_rx.recv() else {
+                    return;
+                };
+                let _ = child.wait();
+                let mut reads = reader_progress.reads.load(Ordering::Relaxed);
+                while let Err(RecvTimeoutError::Timeout) =
+                    reader_done_rx.recv_timeout(EXIT_DRAIN_TIMEOUT)
+                {
+                    let previous =
+                        mem::replace(&mut reads, reader_progress.reads.load(Ordering::Relaxed));
+                    if reader_progress.waiting.load(Ordering::Relaxed) && reads == previous {
+                        break;
+                    }
+                }
+                let _ = block_on(events_tx.send(PtyEvent::Exited));
+            });
+        if let Err(err) = waiter {
+            // No thread will reap the child, so reap it here. It has just
+            // started, so it ends promptly on hangup.
+            let _ = killer.kill();
+            let _ = child.wait();
+            return Err(anyhow::Error::new(err).context("spawn waiter thread"));
+        }
+        let _ = child_tx.send(child);
+
+        let mut reader = master.reader().context("pty reader")?;
+        let mut writer = master.writer().context("pty writer")?;
         thread::Builder::new()
             .name("pty-reader".into())
             .spawn(move || {
@@ -187,35 +213,20 @@ impl Pty {
                     };
                     // Waits while the queue is full; fails once the UI is gone.
                     if block_on(output_tx.send(PtyEvent::Output(buf[..n].to_vec()))).is_err() {
+                        // Before Windows 11 24H2, closing the pseudoconsole
+                        // waits until its output is drained, so keep reading
+                        // until it closes. A Unix reader holds the pty open,
+                        // so it lets go at once instead.
+                        if cfg!(windows) {
+                            while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+                        }
                         return;
                     }
                 }
                 let _ = reader_done_tx.send(());
                 let _ = block_on(output_tx.send(PtyEvent::Exited));
             })
-            .map_err(|e| format!("spawn reader thread: {e}"))?;
-
-        // ConPTY keeps the output pipe open after the shell exits, so exit is
-        // detected by waiting on the child. Output the shell wrote before
-        // exiting may still be in flight: let the reader drain it first, so
-        // `Exited` comes after it. Give up once the pty stays quiet, but not
-        // while the reader is only waiting for the UI to catch up.
-        thread::Builder::new()
-            .name("pty-waiter".into())
-            .spawn(move || {
-                let _ = child.wait();
-                let mut reads = reader_progress.reads.load(Ordering::Relaxed);
-                while let Err(RecvTimeoutError::Timeout) =
-                    reader_done_rx.recv_timeout(EXIT_DRAIN_TIMEOUT)
-                {
-                    let previous = mem::replace(&mut reads, reader_progress.reads.load(Ordering::Relaxed));
-                    if reader_progress.waiting.load(Ordering::Relaxed) && reads == previous {
-                        break;
-                    }
-                }
-                let _ = block_on(events_tx.send(PtyEvent::Exited));
-            })
-            .map_err(|e| format!("spawn waiter thread: {e}"))?;
+            .context("spawn reader thread")?;
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
         let pending_input = Arc::new(AtomicUsize::new(0));
@@ -224,13 +235,17 @@ impl Pty {
             .name("pty-writer".into())
             .spawn(move || {
                 for bytes in input_rx {
-                    if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+                    if writer
+                        .write_all(&bytes)
+                        .and_then(|()| writer.flush())
+                        .is_err()
+                    {
                         break;
                     }
                     written.fetch_sub(bytes.len(), Ordering::Relaxed);
                 }
             })
-            .map_err(|e| format!("spawn writer thread: {e}"))?;
+            .context("spawn writer thread")?;
 
         guard.0 = None;
         Ok((
@@ -268,10 +283,8 @@ impl Pty {
         }
     }
 
-    pub fn resize(&self, cols: u16, rows: u16, cell_width: u16, cell_height: u16) {
-        let _ = self
-            .master
-            .resize(pty_size(cols, rows, cell_width, cell_height));
+    pub fn resize(&self, size: PtySize) {
+        let _ = self.master.resize(size);
     }
 
     /// Where relative paths printed by the foreground program point.

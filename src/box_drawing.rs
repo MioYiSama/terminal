@@ -4,7 +4,8 @@
 //! before painting so faint text never gets darker where strokes meet.
 
 use gpui::{
-    Bounds, FillOptions, FillRule, Hsla, PathBuilder, PathStyle, Pixels, Window, fill, point, px, size,
+    Bounds, FillOptions, FillRule, Hsla, PathBuilder, PathStyle, Pixels, Window, fill, point, px,
+    size,
 };
 
 // Left, right, up, down: absent, light, heavy, double.
@@ -120,9 +121,18 @@ const STROKES: [[u8; 4]; 0x6d] = [
     [3, 3, 3, 3], // 256C ╬
 ];
 const HALF_STROKES: [[u8; 4]; 12] = [
-    [1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1],
-    [2, 0, 0, 0], [0, 0, 2, 0], [0, 2, 0, 0], [0, 0, 0, 2],
-    [1, 2, 0, 0], [0, 0, 1, 2], [2, 1, 0, 0], [0, 0, 2, 1],
+    [1, 0, 0, 0],
+    [0, 0, 1, 0],
+    [0, 1, 0, 0],
+    [0, 0, 0, 1],
+    [2, 0, 0, 0],
+    [0, 0, 2, 0],
+    [0, 2, 0, 0],
+    [0, 0, 0, 2],
+    [1, 2, 0, 0],
+    [0, 0, 1, 2],
+    [2, 1, 0, 0],
+    [0, 0, 2, 1],
 ];
 
 pub fn character(text: &str) -> Option<char> {
@@ -185,7 +195,9 @@ impl Rects {
             }
             let spans = &mut spans[..count];
             spans.sort_unstable();
-            let Some(&(mut x0, mut x1)) = spans.first() else { continue };
+            let Some(&(mut x0, mut x1)) = spans.first() else {
+                continue;
+            };
             for &(left, right) in &spans[1..] {
                 if left <= x1 {
                     x1 = x1.max(right);
@@ -205,7 +217,13 @@ fn lanes(length: i32, weight: u8, light: i32) -> ([(i32, i32); 2], usize) {
     if weight == 3 {
         let width = light.min((length / 3).max(1));
         let start = (length - width * 3) / 2;
-        ([(start, start + width), (start + width * 2, start + width * 3)], 2)
+        (
+            [
+                (start, start + width),
+                (start + width * 2, start + width * 3),
+            ],
+            2,
+        )
     } else {
         let start = (length - width) / 2;
         ([(start, start + width), (0, 0)], 1)
@@ -231,13 +249,21 @@ fn join(
     let target = if count == 1 {
         0
     } else if double {
-        if perpendicular[lane] != 0 { side } else { 1 - side }
+        if perpendicular[lane] != 0 {
+            side
+        } else {
+            1 - side
+        }
     } else if perpendicular[0] != 0 && perpendicular[1] != 0 {
         side
     } else {
         1 - side
     };
-    if side == 0 { lanes[target].1 } else { lanes[target].0 }
+    if side == 0 {
+        lanes[target].1
+    } else {
+        lanes[target].0
+    }
 }
 
 fn strokes(rects: &mut Rects, weights: [u8; 4], w: i32, h: i32, light: i32) {
@@ -254,7 +280,11 @@ fn strokes(rects: &mut Rects, weights: [u8; 4], w: i32, h: i32, light: i32) {
         let (lanes, count) = lanes(cross_length, weight, light);
         for (lane, &(a, b)) in lanes[..count].iter().enumerate() {
             let end = join(length, light, perpendicular, side % 2, lane, weight == 3);
-            let (from, to) = if side % 2 == 0 { (0, end) } else { (end, length) };
+            let (from, to) = if side % 2 == 0 {
+                (0, end)
+            } else {
+                (end, length)
+            };
             rects.push(if horizontal {
                 Rect::new(from, a, to, b)
             } else {
@@ -350,7 +380,9 @@ pub fn paint(
             path.line_to(position(cx + dx * radius, cy));
             path.arc_to(
                 point(px(radius / scale), px(radius / scale)),
-                px(0.), false, right == up,
+                px(0.),
+                false,
+                right == up,
                 position(cx, cy + dy * radius),
             );
             path.line_to(position(cx, if up { 0. } else { h as f32 }));
@@ -368,14 +400,28 @@ pub fn paint(
                 if (ascending && code == 0x2572) || (!ascending && code == 0x2571) {
                     continue;
                 }
-                let points = [(0., 0.), (offset, 0.), (wf, hf - rise),
-                    (wf, hf), (wf - offset, hf), (0., rise)];
+                let points = [
+                    (0., 0.),
+                    (offset, 0.),
+                    (wf, hf - rise),
+                    (wf, hf),
+                    (wf - offset, hf),
+                    (0., rise),
+                ];
                 for index in 0..points.len() {
                     // Reflection changes winding: reverse its vertices so
                     // NonZero fills the intersection rather than cutting it out.
-                    let (a, b) = points[if ascending { points.len() - 1 - index } else { index }];
+                    let (a, b) = points[if ascending {
+                        points.len() - 1 - index
+                    } else {
+                        index
+                    }];
                     let p = position(a, if ascending { hf - b } else { b });
-                    if index == 0 { path.move_to(p); } else { path.line_to(p); }
+                    if index == 0 {
+                        path.move_to(p);
+                    } else {
+                        path.line_to(p);
+                    }
                 }
                 path.close();
             }
@@ -390,7 +436,13 @@ pub fn paint(
     match code {
         0x2504..=0x250b | 0x254c..=0x254f => dashes(&mut rects, code, w, h, light),
         0x2500..=0x256c => strokes(&mut rects, STROKES[(code - 0x2500) as usize], w, h, light),
-        0x2574..=0x257f => strokes(&mut rects, HALF_STROKES[(code - 0x2574) as usize], w, h, light),
+        0x2574..=0x257f => strokes(
+            &mut rects,
+            HALF_STROKES[(code - 0x2574) as usize],
+            w,
+            h,
+            light,
+        ),
         0x2580..=0x259f => {
             blocks(&mut rects, code, w, h);
             if (0x2591..=0x2593).contains(&code) {
@@ -401,8 +453,13 @@ pub fn paint(
     }
     rects.union(|r| {
         window.paint_quad(fill(
-            Bounds::new(position(r.x0 as f32, r.y0 as f32),
-                size(px((r.x1 - r.x0) as f32 / scale), px((r.y1 - r.y0) as f32 / scale))),
+            Bounds::new(
+                position(r.x0 as f32, r.y0 as f32),
+                size(
+                    px((r.x1 - r.x0) as f32 / scale),
+                    px((r.y1 - r.y0) as f32 / scale),
+                ),
+            ),
             color,
         ));
     });

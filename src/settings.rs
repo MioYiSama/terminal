@@ -221,7 +221,19 @@ fn load() -> Option<Settings> {
         }
     };
     serde_json::from_str(&text)
-        .inspect_err(|err| eprintln!("invalid settings in {}: {err}", path.display()))
+        .inspect_err(|err| {
+            // Defaults take over, and the next change saves them over the
+            // file: keep the user's settings to fix by hand.
+            let backup = path.with_extension("json.invalid");
+            eprintln!(
+                "invalid settings in {}: {err}; moving it to {}",
+                path.display(),
+                backup.display()
+            );
+            if let Err(err) = fs::rename(&path, &backup) {
+                eprintln!("failed to move {}: {err}", path.display());
+            }
+        })
         .ok()
 }
 

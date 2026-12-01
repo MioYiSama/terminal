@@ -21,6 +21,7 @@ pub fn install_png_decoder() {
         usize,
         *mut GhosttySysImage,
     ) -> bool = decode_png;
+    // SAFETY: DECODE_PNG expects this exact callback signature, installed before terminals exist.
     unsafe { ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, decode as *const c_void) };
 }
 
@@ -31,6 +32,7 @@ unsafe extern "C" fn decode_png(
     len: usize,
     out: *mut GhosttySysImage,
 ) -> bool {
+    // SAFETY: libghostty supplies a readable PNG payload of len bytes for this callback.
     let bytes = unsafe { slice::from_raw_parts(data, len) };
     let Ok(decoder) = PngDecoder::new(Cursor::new(bytes)) else {
         return false;
@@ -44,15 +46,19 @@ unsafe extern "C" fn decode_png(
     };
     // Allocate the result before decoding: the allocator caps one image's
     // memory (NULL means too large), so oversized images cost nothing.
+    // SAFETY: The callback supplies its allocator, and data_len was checked for overflow.
     let buffer = unsafe { ghostty_alloc(allocator, data_len) };
     if buffer.is_null() {
         return false;
     }
+    // SAFETY: The successful allocation is exclusively owned and contains data_len bytes.
     let pixels = unsafe { slice::from_raw_parts_mut(buffer, data_len) };
     if !decode_rgba8(decoder, pixels) {
+        // SAFETY: buffer was allocated above with this allocator and length and is no longer borrowed.
         unsafe { ghostty_free(allocator, buffer, data_len) };
         return false;
     }
+    // SAFETY: The callback supplies a writable output; ownership of the allocation transfers to libghostty.
     unsafe {
         *out = GhosttySysImage {
             width,
@@ -101,11 +107,12 @@ impl Terminal {
     /// terminal is next modified.
     fn kitty_graphics(&self) -> Option<GhosttyKittyGraphics> {
         let mut graphics: GhosttyKittyGraphics = ptr::null_mut();
+        // SAFETY: self owns the terminal and KITTY_GRAPHICS writes a GhosttyKittyGraphics handle.
         let result = unsafe {
             ghostty_terminal_get(
                 self.raw,
                 GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,
-                &mut graphics as *mut GhosttyKittyGraphics as *mut c_void,
+                (&raw mut graphics).cast(),
             )
         };
         (result == GHOSTTY_SUCCESS && !graphics.is_null()).then_some(graphics)
@@ -115,6 +122,7 @@ impl Terminal {
     /// its pixels have arrived.
     pub fn kitty_image(&self, id: u32) -> Option<KittyImage<'_>> {
         let graphics = self.kitty_graphics()?;
+        // SAFETY: graphics belongs to the live, immutably borrowed terminal.
         let image = unsafe { ghostty_kitty_graphics_image(graphics, id) };
         if image.is_null() {
             return None;
@@ -133,11 +141,12 @@ impl Terminal {
             GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
         ];
         let mut values = [
-            &mut width as *mut u32 as *mut c_void,
-            &mut height as *mut u32 as *mut c_void,
-            &mut format as *mut GhosttyKittyImageFormat as *mut c_void,
-            &mut pixels as *mut GhosttyString as *mut c_void,
+            (&raw mut width).cast(),
+            (&raw mut height).cast(),
+            (&raw mut format).cast(),
+            (&raw mut pixels).cast(),
         ];
+        // SAFETY: image is live; the four output pointers have the documented types and match the keys array.
         let result = unsafe {
             ghostty_kitty_graphics_image_get_multi(
                 image,
@@ -173,8 +182,9 @@ impl Terminal {
     pub fn tick_animations(&mut self, now_ms: u64) -> Option<u64> {
         let graphics = self.kitty_graphics()?;
         let mut next_ms = 0u64;
+        // SAFETY: graphics belongs to the live terminal and next_ms is a writable u64.
         let result =
-            unsafe { ghostty_kitty_graphics_animation_tick(graphics, now_ms, &mut next_ms) };
+            unsafe { ghostty_kitty_graphics_animation_tick(graphics, now_ms, &raw mut next_ms) };
         (result == GHOSTTY_SUCCESS).then_some(next_ms)
     }
 }

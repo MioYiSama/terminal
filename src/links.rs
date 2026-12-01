@@ -39,8 +39,15 @@ pub fn link_at(
             let (r, c, _, _) = line.cells[*i];
             terminal.hyperlink_at(c, r).as_deref() == Some(url.as_str())
         };
-        let start = (0..hovered).rev().take_while(same).last().unwrap_or(hovered);
-        let end = (hovered + 1..line.cells.len()).take_while(same).last().unwrap_or(hovered);
+        let start = (0..hovered)
+            .rev()
+            .take_while(same)
+            .last()
+            .unwrap_or(hovered);
+        let end = (hovered + 1..line.cells.len())
+            .take_while(same)
+            .last()
+            .unwrap_or(hovered);
         return Some(Link {
             url,
             spans: line.spans(start..end + 1),
@@ -133,7 +140,10 @@ fn url_at(text: &str, at: usize) -> Option<Range<usize>> {
         .min_by_key(|&(start, _)| start)
     {
         let range = start..url_end(text, start, scheme);
-        let word_start = !text[..start].chars().next_back().is_some_and(char::is_alphanumeric);
+        let word_start = !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
         if word_start && range.len() > scheme.len() && range.contains(&at) {
             return Some(range);
         }
@@ -155,11 +165,13 @@ fn url_end(text: &str, start: usize, scheme: &str) -> usize {
         .map_or(text.len(), |len| body + len);
     loop {
         let url = &text[start..end];
-        let Some(last) = url.chars().next_back() else { break };
-        let unbalanced = |open, close| {
-            last == close && url.matches(close).count() > url.matches(open).count()
+        let Some(last) = url.chars().next_back() else {
+            break;
         };
-        if end > body && (".,:;!?'*".contains(last) || unbalanced('(', ')') || unbalanced('[', ']')) {
+        let unbalanced =
+            |open, close| last == close && url.matches(close).count() > url.matches(open).count();
+        if end > body && (".,:;!?'*".contains(last) || unbalanced('(', ')') || unbalanced('[', ']'))
+        {
             end -= last.len_utf8();
         } else {
             break;
@@ -173,8 +185,9 @@ fn url_end(text: &str, start: usize, scheme: &str) -> usize {
 /// punctuation of the surrounding prose. It may end in a `:line` or
 /// `:line:column` location.
 fn path_at(text: &str, at: usize) -> Option<Range<usize>> {
-    let delimiter =
-        |c: char| c.is_whitespace() || c.is_control() || "\"'`<>()[]{}|,;，。；：（）「」【】、".contains(c);
+    let delimiter = |c: char| {
+        c.is_whitespace() || c.is_control() || "\"'`<>()[]{}|,;，。；：（）「」【】、".contains(c)
+    };
     if text[at..].starts_with(delimiter) {
         return None;
     }
@@ -183,7 +196,9 @@ fn path_at(text: &str, at: usize) -> Option<Range<usize>> {
         .rev()
         .find(|&(_, c)| delimiter(c))
         .map_or(0, |(i, c)| i + c.len_utf8());
-    let end = text[at..].find(delimiter).map_or(text.len(), |len| at + len);
+    let end = text[at..]
+        .find(delimiter)
+        .map_or(text.len(), |len| at + len);
     let word = text[start..end].trim_end_matches(['.', ':', '!', '?']);
     let separator = |c: char| c == '/' || (cfg!(windows) && c == '\\');
     (start + word.len() > at && word.contains(separator)).then_some(start..start + word.len())
@@ -194,7 +209,7 @@ fn strip_location(mut path: &str) -> &str {
     for _ in 0..2 {
         match path.rsplit_once(':') {
             Some((head, tail)) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => {
-                path = head
+                path = head;
             }
             _ => break,
         }
@@ -209,7 +224,11 @@ fn resolve(path: &str, cwd: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf>
         Some(rest) => dirs::home_dir()?.join(rest),
         None => PathBuf::from(path),
     };
-    let path = if path.is_absolute() { path } else { cwd()?.join(path) };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        cwd()?.join(path)
+    };
     path.exists().then_some(path)
 }
 
@@ -222,7 +241,7 @@ fn file_url(path: &Path) -> Option<String> {
         match byte {
             b'\\' if cfg!(windows) => url.push('/'),
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'.' | b'_' | b'~' | b':' => {
-                url.push(byte as char)
+                url.push(byte as char);
             }
             _ => {
                 let _ = write!(url, "%{byte:02X}");
@@ -248,7 +267,10 @@ mod tests {
 
     #[test]
     fn paths_keep_their_location_but_not_prose_punctuation() {
-        assert_eq!(path("see src/view.rs:42:7.", "view"), Some("src/view.rs:42:7"));
+        assert_eq!(
+            path("see src/view.rs:42:7.", "view"),
+            Some("src/view.rs:42:7")
+        );
         assert_eq!(path("(~/notes/a.md), ok", "notes"), Some("~/notes/a.md"));
         assert_eq!(path("改了 `src/main.rs`。", "main"), Some("src/main.rs"));
         assert_eq!(path("ls /tmp/x", "ls"), None);
@@ -264,7 +286,10 @@ mod tests {
         let file = dir.join("src").join("文件.rs");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "").unwrap();
-        assert_eq!(resolve("src/文件.rs", || Some(dir.clone())), Some(file.clone()));
+        assert_eq!(
+            resolve("src/文件.rs", || Some(dir.clone())),
+            Some(file.clone())
+        );
         assert_eq!(resolve("src/missing.rs", || Some(dir.clone())), None);
         assert_eq!(resolve("src/文件.rs", || None), None);
         assert_eq!(resolve(file.to_str().unwrap(), || None), Some(file.clone()));
@@ -282,13 +307,22 @@ mod tests {
 
     #[test]
     fn stops_at_prose_punctuation_and_unbalanced_brackets() {
-        assert_eq!(url("see https://a.com/x.", "a.com").as_deref(), Some("https://a.com/x"));
-        assert_eq!(url("(https://a.com/x)", "a.com").as_deref(), Some("https://a.com/x"));
+        assert_eq!(
+            url("see https://a.com/x.", "a.com").as_deref(),
+            Some("https://a.com/x")
+        );
+        assert_eq!(
+            url("(https://a.com/x)", "a.com").as_deref(),
+            Some("https://a.com/x")
+        );
         assert_eq!(
             url("https://en.wikipedia.org/wiki/Rust_(language), ok", "wiki").as_deref(),
             Some("https://en.wikipedia.org/wiki/Rust_(language)")
         );
-        assert_eq!(url("<https://a.com/?q=1&b=2>", "q=").as_deref(), Some("https://a.com/?q=1&b=2"));
+        assert_eq!(
+            url("<https://a.com/?q=1&b=2>", "q=").as_deref(),
+            Some("https://a.com/?q=1&b=2")
+        );
     }
 
     #[test]

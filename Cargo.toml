@@ -6,7 +6,24 @@ edition = "2024"
 [workspace]
 members = ["crates/ghostty-sys", "crates/pty"]
 
+# Every member inherits these; `ghostty-sys` allows the ones its bindgen output
+# cannot satisfy.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+borrow_as_ptr = "warn"
+missing_errors_doc = "warn"
+missing_safety_doc = "warn"
+ptr_as_ptr = "warn"
+semicolon_if_nothing_returned = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints]
+workspace = true
+
 [dependencies]
+anyhow = "1.0"
 catppuccin = { version = "2.8.0", features = ["serde"] }
 dirs = "7.0.0"
 fluent-bundle = "0.16.0"

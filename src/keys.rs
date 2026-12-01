@@ -109,9 +109,7 @@ fn is_function_key(key: &str) -> bool {
             | "down"
             | "left"
             | "right"
-    ) || (key.len() >= 2
-        && key.starts_with('f')
-        && key[1..].bytes().all(|b| b.is_ascii_digit()))
+    ) || (key.len() >= 2 && key.starts_with('f') && key[1..].bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The text a keystroke would type, excluding control characters.
@@ -268,9 +266,9 @@ pub fn cursor_style(shape: GhosttyMouseShape) -> CursorStyle {
             CursorStyle::OperationNotAllowed
         }
         GHOSTTY_MOUSE_SHAPE_GRAB => CursorStyle::OpenHand,
-        GHOSTTY_MOUSE_SHAPE_GRABBING | GHOSTTY_MOUSE_SHAPE_MOVE | GHOSTTY_MOUSE_SHAPE_ALL_SCROLL => {
-            CursorStyle::ClosedHand
-        }
+        GHOSTTY_MOUSE_SHAPE_GRABBING
+        | GHOSTTY_MOUSE_SHAPE_MOVE
+        | GHOSTTY_MOUSE_SHAPE_ALL_SCROLL => CursorStyle::ClosedHand,
         GHOSTTY_MOUSE_SHAPE_COL_RESIZE => CursorStyle::ResizeColumn,
         GHOSTTY_MOUSE_SHAPE_ROW_RESIZE => CursorStyle::ResizeRow,
         GHOSTTY_MOUSE_SHAPE_W_RESIZE => CursorStyle::ResizeLeft,
@@ -279,12 +277,12 @@ pub fn cursor_style(shape: GhosttyMouseShape) -> CursorStyle {
         GHOSTTY_MOUSE_SHAPE_N_RESIZE => CursorStyle::ResizeUp,
         GHOSTTY_MOUSE_SHAPE_S_RESIZE => CursorStyle::ResizeDown,
         GHOSTTY_MOUSE_SHAPE_NS_RESIZE => CursorStyle::ResizeUpDown,
-        GHOSTTY_MOUSE_SHAPE_NW_RESIZE | GHOSTTY_MOUSE_SHAPE_SE_RESIZE | GHOSTTY_MOUSE_SHAPE_NWSE_RESIZE => {
-            CursorStyle::ResizeUpLeftDownRight
-        }
-        GHOSTTY_MOUSE_SHAPE_NE_RESIZE | GHOSTTY_MOUSE_SHAPE_SW_RESIZE | GHOSTTY_MOUSE_SHAPE_NESW_RESIZE => {
-            CursorStyle::ResizeUpRightDownLeft
-        }
+        GHOSTTY_MOUSE_SHAPE_NW_RESIZE
+        | GHOSTTY_MOUSE_SHAPE_SE_RESIZE
+        | GHOSTTY_MOUSE_SHAPE_NWSE_RESIZE => CursorStyle::ResizeUpLeftDownRight,
+        GHOSTTY_MOUSE_SHAPE_NE_RESIZE
+        | GHOSTTY_MOUSE_SHAPE_SW_RESIZE
+        | GHOSTTY_MOUSE_SHAPE_NESW_RESIZE => CursorStyle::ResizeUpRightDownLeft,
         _ => CursorStyle::Arrow,
     }
 }

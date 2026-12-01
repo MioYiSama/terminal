@@ -4,11 +4,12 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    Window, actions, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative,
+    size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -129,7 +130,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), cx);
         } else {
-            self.move_to(self.selected_range.start, cx)
+            self.move_to(self.selected_range.start, cx);
         }
     }
 
@@ -137,7 +138,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), cx);
         } else {
-            self.move_to(self.selected_range.end, cx)
+            self.move_to(self.selected_range.end, cx);
         }
     }
 
@@ -151,7 +152,7 @@ impl TextInput {
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         self.move_to(0, cx);
-        self.select_to(self.content.len(), cx)
+        self.select_to(self.content.len(), cx);
     }
 
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
@@ -172,16 +173,16 @@ impl TextInput {
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.select_to(self.previous_boundary(self.cursor_offset()), cx)
+            self.select_to(self.previous_boundary(self.cursor_offset()), cx);
         }
-        self.replace_text_in_range(None, "", window, cx)
+        self.replace_text_in_range(None, "", window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
-            self.select_to(self.next_boundary(self.cursor_offset()), cx)
+            self.select_to(self.next_boundary(self.cursor_offset()), cx);
         }
-        self.replace_text_in_range(None, "", window, cx)
+        self.replace_text_in_range(None, "", window, cx);
     }
 
     fn blur(&mut self, _: &Blur, window: &mut Window, cx: &mut Context<Self>) {
@@ -200,7 +201,7 @@ impl TextInput {
         } else if event.modifiers.shift {
             self.select_to(offset, cx);
         } else {
-            self.move_to(offset, cx)
+            self.move_to(offset, cx);
         }
     }
 
@@ -242,14 +243,14 @@ impl TextInput {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
-            self.replace_text_in_range(None, "", window, cx)
+            self.replace_text_in_range(None, "", window, cx);
         }
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
-        cx.notify()
+        cx.notify();
     }
 
     fn cursor_offset(&self) -> usize {
@@ -282,15 +283,15 @@ impl TextInput {
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         if self.selection_reversed {
-            self.selected_range.start = offset
+            self.selected_range.start = offset;
         } else {
-            self.selected_range.end = offset
+            self.selected_range.end = offset;
         };
         if self.selected_range.end < self.selected_range.start {
             self.selection_reversed = !self.selection_reversed;
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
-        cx.notify()
+        cx.notify();
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -298,7 +299,8 @@ impl TextInput {
     }
 
     fn range_from_utf16(&self, range_utf16: &Range<usize>) -> Range<usize> {
-        utf16::to_byte(&self.content, range_utf16.start)..utf16::to_byte(&self.content, range_utf16.end)
+        utf16::to_byte(&self.content, range_utf16.start)
+            ..utf16::to_byte(&self.content, range_utf16.end)
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -356,7 +358,11 @@ impl EntityInputHandler for TextInput {
         })
     }
 
-    fn marked_text_range(&self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
         self.marked_range
             .as_ref()
             .map(|range| self.range_to_utf16(range))
@@ -486,7 +492,11 @@ impl Render for TextInput {
             .py_1()
             .rounded_md()
             .border_1()
-            .border_color(if focused { colors.accent } else { colors.border })
+            .border_color(if focused {
+                colors.accent
+            } else {
+                colors.border
+            })
             .bg(colors.background)
             .overflow_hidden()
             .child(TextElement {
@@ -671,10 +681,17 @@ impl Element for TextElement {
         // Scrolled-out text stays inside the field.
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if let Some(selection) = prepaint.selection.take() {
-                window.paint_quad(selection)
+                window.paint_quad(selection);
             }
             let origin = point(bounds.left() - scroll_x, bounds.top());
-            let _ = line.paint(origin, window.line_height(), TextAlign::Left, None, window, cx);
+            let _ = line.paint(
+                origin,
+                window.line_height(),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
             if focus_handle.is_focused(window)
                 && let Some(cursor) = prepaint.cursor.take()
             {
@@ -702,12 +719,18 @@ mod tests {
         // Short text never scrolls.
         assert_eq!(scroll_to_show(px(0.), px(50.), px(80.), width), px(0.));
         // Moving right past the edge scrolls just far enough.
-        assert_eq!(scroll_to_show(px(0.), px(150.), text, width), px(150.) + CURSOR_WIDTH - width);
+        assert_eq!(
+            scroll_to_show(px(0.), px(150.), text, width),
+            px(150.) + CURSOR_WIDTH - width
+        );
         // Moving within the visible part keeps the scroll.
         assert_eq!(scroll_to_show(px(60.), px(100.), text, width), px(60.));
         // Moving left past the edge scrolls back to the cursor.
         assert_eq!(scroll_to_show(px(60.), px(20.), text, width), px(20.));
         // Deleting text pulls the scroll back so no space is left after it.
-        assert_eq!(scroll_to_show(px(200.), px(40.), px(120.), width), px(20.) + CURSOR_WIDTH);
+        assert_eq!(
+            scroll_to_show(px(200.), px(40.), px(120.), width),
+            px(20.) + CURSOR_WIDTH
+        );
     }
 }

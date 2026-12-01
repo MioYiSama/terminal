@@ -109,7 +109,11 @@ mod tests {
                 format,
                 pixels,
             };
-            assert_eq!(bgra(&image).unwrap().as_raw().as_slice(), expected, "{format:?}");
+            assert_eq!(
+                bgra(&image).unwrap().as_raw().as_slice(),
+                expected,
+                "{format:?}"
+            );
         }
     }
 

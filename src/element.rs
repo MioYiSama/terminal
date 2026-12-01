@@ -11,15 +11,16 @@ use std::mem;
 use std::sync::Arc;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, Element, RenderImage, ElementId, Entity, Focusable,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseExitEvent, MouseMoveEvent, PaintQuad, Pixels, Point, Rgba, ShapedLine, SharedString, Style, TextAlign, TextRun,
-    UnderlineStyle, Window, DispatchPhase, fill, outline, point, px, relative, size,
+    App, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, DispatchPhase, Element, ElementId,
+    Entity, Focusable, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    IntoElement, LayoutId, MouseExitEvent, MouseMoveEvent, PaintQuad, Pixels, Point, RenderImage,
+    Rgba, ShapedLine, SharedString, Style, TextAlign, TextRun, UnderlineStyle, Window, fill,
+    outline, point, px, relative, size,
 };
 
 use crate::box_drawing;
-use crate::links::Link;
 use crate::grid::{GridLayout, PADDING, SCROLLBAR_WIDTH};
+use crate::links::Link;
 use crate::view::{TerminalInputHandler, TerminalView};
 use crate::vt::{CursorShape, Frame, ImageLayer, ImagePlacement, Line, Rgb, Underline};
 
@@ -261,8 +262,14 @@ fn image_draws(
             }
             let dest = Bounds::new(
                 layout.cell_origin(p.col as f32, p.row as f32)
-                    + point(layout.logical(p.offset_x as f32), layout.logical(p.offset_y as f32)),
-                size(layout.logical(p.width as f32), layout.logical(p.height as f32)),
+                    + point(
+                        layout.logical(p.offset_x as f32),
+                        layout.logical(p.offset_y as f32),
+                    ),
+                size(
+                    layout.logical(p.width as f32),
+                    layout.logical(p.height as f32),
+                ),
             );
             let clip = dest.intersect(&grid);
             if clip.is_empty() {
@@ -273,8 +280,15 @@ fn image_draws(
             let scale_y = f32::from(dest.size.height) / p.source_height as f32;
             let full = image.size(0);
             let bounds = Bounds::new(
-                dest.origin - point(px(p.source_x as f32 * scale_x), px(p.source_y as f32 * scale_y)),
-                size(px(full.width.0 as f32 * scale_x), px(full.height.0 as f32 * scale_y)),
+                dest.origin
+                    - point(
+                        px(p.source_x as f32 * scale_x),
+                        px(p.source_y as f32 * scale_y),
+                    ),
+                size(
+                    px(full.width.0 as f32 * scale_x),
+                    px(full.height.0 as f32 * scale_y),
+                ),
             );
             Some(ImageDraw {
                 layer: p.layer,
@@ -376,7 +390,15 @@ impl Element for TerminalElement {
                 background: hsla(frame.background),
                 font,
                 rows,
-                cursor: build_cursor(frame, layout, &fonts, &metrics, focused, marked_text, window),
+                cursor: build_cursor(
+                    frame,
+                    layout,
+                    &fonts,
+                    &metrics,
+                    focused,
+                    marked_text,
+                    window,
+                ),
                 scrollbar: None,
                 images: Vec::new(),
                 link: None,
@@ -388,10 +410,7 @@ impl Element for TerminalElement {
                 .map(|link| link_draw(link, clickable, &prepared, &fonts, foreground, window));
             prepared.scrollbar = view.scrollbar_thumb().map(|(slot, highlighted)| {
                 let thumb = Bounds::new(
-                    point(
-                        slot.center().x - THUMB_WIDTH / 2.,
-                        slot.top() + THUMB_INSET,
-                    ),
+                    point(slot.center().x - THUMB_WIDTH / 2., slot.top() + THUMB_INSET),
                     size(THUMB_WIDTH, slot.size.height - THUMB_INSET * 2.),
                 );
                 let color = foreground.opacity(if highlighted { 0.5 } else { 0.25 });
@@ -501,7 +520,11 @@ fn paint_text(prepared: &Prepared, window: &mut Window) {
         let mut cluster_x = px(0.);
         for run in glyphs.line.runs.iter() {
             for glyph in &run.glyphs {
-                let column = glyphs.byte_columns.get(glyph.index).copied().unwrap_or(NO_COLUMN);
+                let column = glyphs
+                    .byte_columns
+                    .get(glyph.index)
+                    .copied()
+                    .unwrap_or(NO_COLUMN);
                 if column == NO_COLUMN {
                     continue;
                 }
@@ -517,7 +540,8 @@ fn paint_text(prepared: &Prepared, window: &mut Window) {
                     let _ = window.paint_emoji(glyph_origin, run.font_id, glyph.id, font_size);
                 } else {
                     let color = color_at(row_index, column);
-                    let _ = window.paint_glyph(glyph_origin, run.font_id, glyph.id, font_size, color);
+                    let _ =
+                        window.paint_glyph(glyph_origin, run.font_id, glyph.id, font_size, color);
                 }
             }
         }
@@ -725,7 +749,10 @@ fn build_cursor(
         let line = window
             .text_system()
             .shape_line(marked_text, metrics.font_size, &[run], None);
-        let background = fill(Bounds::new(cell_origin, size(line.width, lh)), hsla(frame.background));
+        let background = fill(
+            Bounds::new(cell_origin, size(line.width, lh)),
+            hsla(frame.background),
+        );
         draw.marked = Some((cell_origin, line, background));
         return draw;
     }

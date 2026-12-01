@@ -130,10 +130,11 @@ impl FontPicker {
         cx.notify();
     }
 
-    /// Make the family in `row` the terminal font.
-    fn pick(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.highlighted = Some(row);
-        let family = self.fonts[self.matches[row]].name.to_string();
+    /// Make `fonts[font]` the terminal font. Takes the family rather than a
+    /// row, since a click may target a row from before the query changed.
+    fn pick(&mut self, font: usize, cx: &mut Context<Self>) {
+        self.highlighted = self.matches.iter().position(|&index| index == font);
+        let family = self.fonts[font].name.to_string();
         Settings::update(cx, |settings| settings.font_family = family);
     }
 
@@ -152,7 +153,7 @@ impl FontPicker {
 
     fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(row) = self.highlighted {
-            self.pick(row, cx);
+            self.pick(self.matches[row], cx);
         }
     }
 }
@@ -167,7 +168,8 @@ impl Render for FontPicker {
                 let current = &Settings::get(cx).font_family;
                 range
                     .map(|row| {
-                        let name = picker.fonts[picker.matches[row]].name.clone();
+                        let font = picker.matches[row];
+                        let name = picker.fonts[font].name.clone();
                         let selected = name == current.as_str();
                         let highlighted = picker.highlighted == Some(row);
                         div()
@@ -185,7 +187,7 @@ impl Render for FontPicker {
                                     item.hover(|style| style.bg(colors.border))
                                 }
                             })
-                            .on_click(cx.listener(move |picker, _, _, cx| picker.pick(row, cx)))
+                            .on_click(cx.listener(move |picker, _, _, cx| picker.pick(font, cx)))
                             .child(name)
                     })
                     .collect()

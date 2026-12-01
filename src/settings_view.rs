@@ -135,7 +135,9 @@ fn flavor_choices(
 }
 
 fn step_font_size(cx: &mut App, delta: f32) {
-    Settings::update(cx, |settings| settings.font_size = (settings.font_size + delta).round());
+    Settings::update(cx, |settings| {
+        settings.font_size = (settings.font_size + delta).round();
+    });
 }
 
 impl Render for SettingsView {
@@ -148,34 +150,60 @@ impl Render for SettingsView {
             let label = language
                 .native_name()
                 .map_or_else(|| tr(cx, "settings-system"), SharedString::from);
-            choice(("language", language as usize), settings.language == language, colors)
+            choice(
+                ("language", language as usize),
+                settings.language == language,
+                colors,
+            )
+            .on_click(move |_, _, cx| Settings::update(cx, |settings| settings.language = language))
+            .child(label)
+        }));
+
+        let shells = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .children(WindowsShell::ALL.map(|shell| {
+                        let label = shell.program().map_or_else(
+                            || tr(cx, "settings-shell-auto"),
+                            |program| program.trim_end_matches(".exe").into(),
+                        );
+                        choice(
+                            ("shell", shell as usize),
+                            settings.windows_shell == shell,
+                            colors,
+                        )
+                        .on_click(move |_, _, cx| {
+                            Settings::update(cx, |settings| settings.windows_shell = shell);
+                        })
+                        .child(label)
+                    })),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(tr(cx, "settings-shell-hint")),
+            );
+
+        let theme_modes = div()
+            .flex()
+            .gap_2()
+            .children(THEME_MODES.map(|(mode, label)| {
+                choice(
+                    ("theme-mode", mode as usize),
+                    settings.theme_mode == mode,
+                    colors,
+                )
                 .on_click(move |_, _, cx| {
-                    Settings::update(cx, |settings| settings.language = language)
+                    Settings::update(cx, |settings| settings.theme_mode = mode);
                 })
-                .child(label)
-        }));
-
-        let shells = div().flex().flex_col().gap_2().child(
-            div().flex().gap_2().children(WindowsShell::ALL.map(|shell| {
-                let label = shell
-                    .program()
-                    .map_or_else(|| tr(cx, "settings-shell-auto"), |program| {
-                        program.trim_end_matches(".exe").into()
-                    });
-                choice(("shell", shell as usize), settings.windows_shell == shell, colors)
-                    .on_click(move |_, _, cx| {
-                        Settings::update(cx, |settings| settings.windows_shell = shell)
-                    })
-                    .child(label)
-            })),
-        )
-        .child(div().text_xs().text_color(colors.muted).child(tr(cx, "settings-shell-hint")));
-
-        let theme_modes = div().flex().gap_2().children(THEME_MODES.map(|(mode, label)| {
-            choice(("theme-mode", mode as usize), settings.theme_mode == mode, colors)
-                .on_click(move |_, _, cx| Settings::update(cx, |settings| settings.theme_mode = mode))
                 .child(tr(cx, label))
-        }));
+            }));
 
         let stepper = |id: &'static str, label: &'static str, delta: f32, enabled: bool| {
             choice(id, false, colors)
@@ -187,7 +215,12 @@ impl Render for SettingsView {
             .flex()
             .items_center()
             .gap_2()
-            .child(stepper("font-smaller", "−", -1., settings.font_size > MIN_FONT_SIZE))
+            .child(stepper(
+                "font-smaller",
+                "−",
+                -1.,
+                settings.font_size > MIN_FONT_SIZE,
+            ))
             .child(
                 div()
                     .w(px(48.))
@@ -195,7 +228,12 @@ impl Render for SettingsView {
                     .justify_center()
                     .child(format!("{} pt", settings.font_size)),
             )
-            .child(stepper("font-larger", "+", 1., settings.font_size < MAX_FONT_SIZE));
+            .child(stepper(
+                "font-larger",
+                "+",
+                1.,
+                settings.font_size < MAX_FONT_SIZE,
+            ));
 
         let ansi = flavor.ansi_colors.all_ansi_colors();
         let preview = div()
@@ -214,7 +252,10 @@ impl Render for SettingsView {
                 div()
                     .text_xs()
                     .text_color(hsla(flavor.colors.subtext0.rgb))
-                    .child(format!("{} · {} pt", settings.font_family, settings.font_size)),
+                    .child(format!(
+                        "{} · {} pt",
+                        settings.font_family, settings.font_size
+                    )),
             )
             .children(
                 tr(cx, "settings-preview")
@@ -255,13 +296,13 @@ impl Render for SettingsView {
                     .child(row(
                         tr(cx, "settings-light-theme"),
                         flavor_choices("light-theme", settings.light_theme, colors, |s, name| {
-                            s.light_theme = name
+                            s.light_theme = name;
                         }),
                     ))
                     .child(row(
                         tr(cx, "settings-dark-theme"),
                         flavor_choices("dark-theme", settings.dark_theme, colors, |s, name| {
-                            s.dark_theme = name
+                            s.dark_theme = name;
                         }),
                     )),
             )

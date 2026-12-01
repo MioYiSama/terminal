@@ -2,7 +2,6 @@
 //! references and selections point into the terminal's pages, so they are
 //! resolved and applied here and never leave this module.
 
-use core::ffi::c_void;
 use core::{ptr, slice};
 
 use ghostty_sys::*;
@@ -37,16 +36,22 @@ impl Gesture {
     pub(super) fn new() -> Self {
         let new_event = |kind| {
             let mut event = ptr::null_mut();
+            // SAFETY: The default allocator and live output pointer satisfy the constructor contract.
             let result =
-                unsafe { ghostty_selection_gesture_event_new(ptr::null(), &mut event, kind) };
-            assert_eq!(result, GHOSTTY_SUCCESS);
+                unsafe { ghostty_selection_gesture_event_new(ptr::null(), &raw mut event, kind) };
+            assert_eq!(
+                result, GHOSTTY_SUCCESS,
+                "ghostty_selection_gesture_event_new failed"
+            );
             event
         };
         let mut gesture = ptr::null_mut();
+        // SAFETY: The default allocator and live output pointer satisfy the constructor contract.
         unsafe {
             assert_eq!(
-                ghostty_selection_gesture_new(ptr::null(), &mut gesture),
-                GHOSTTY_SUCCESS
+                ghostty_selection_gesture_new(ptr::null(), &raw mut gesture),
+                GHOSTTY_SUCCESS,
+                "ghostty_selection_gesture_new failed"
             );
         }
         let press = new_event(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS);
@@ -71,6 +76,7 @@ impl Gesture {
     /// `terminal` must be the live terminal this gesture was used with, and
     /// the gesture must not be used afterwards.
     pub(super) unsafe fn free(&mut self, terminal: GhosttyTerminal) {
+        // SAFETY: These events are owned by self, and the caller guarantees the gesture's terminal is live.
         unsafe {
             ghostty_selection_gesture_event_free(self.press);
             ghostty_selection_gesture_event_free(self.drag);
@@ -86,9 +92,10 @@ fn set_option<T>(
     option: GhosttySelectionGestureEventOption,
     value: &T,
 ) {
+    // SAFETY: Callers provide a live event and a value of the type documented for the option.
     unsafe {
-        ghostty_selection_gesture_event_set(event, option, value as *const T as *const c_void)
-    };
+        ghostty_selection_gesture_event_set(event, option, ptr::from_ref(value).cast());
+    }
 }
 
 /// Set the options drags and autoscroll ticks share.
@@ -138,8 +145,14 @@ impl Terminal {
 
     fn run_gesture(&mut self, event: GhosttySelectionGestureEvent) -> Option<GhosttySelection> {
         let mut selection = GhosttySelection::default();
+        // SAFETY: The gesture, event and terminal are live and selection is a writable output.
         let result = unsafe {
-            ghostty_selection_gesture_event(self.gesture.gesture, self.raw, event, &mut selection)
+            ghostty_selection_gesture_event(
+                self.gesture.gesture,
+                self.raw,
+                event,
+                &raw mut selection,
+            )
         };
         (result == GHOSTTY_SUCCESS).then_some(selection)
     }
@@ -190,13 +203,15 @@ impl Terminal {
     /// Whether the selection drag is at an edge and wants
     /// [`Self::selection_autoscroll_tick`] called periodically.
     pub fn selection_autoscroll(&self) -> bool {
-        let mut direction: GhosttySelectionGestureAutoscroll = GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE;
+        let mut direction: GhosttySelectionGestureAutoscroll =
+            GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE;
+        // SAFETY: The live gesture and terminal own the state; AUTOSCROLL writes its enum to direction.
         let result = unsafe {
             ghostty_selection_gesture_get(
                 self.gesture.gesture,
                 self.raw,
                 GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL,
-                &mut direction as *mut _ as *mut c_void,
+                (&raw mut direction).cast(),
             )
         };
         result == GHOSTTY_SUCCESS && direction != GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE
@@ -217,12 +232,20 @@ impl Terminal {
             x: point.col,
             y: point.row as u32,
         };
-        set_option(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT, &viewport);
+        set_option(
+            event,
+            GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT,
+            &viewport,
+        );
         let position = GhosttySurfacePosition {
             x: point.x as f64,
             y: point.y as f64,
         };
-        set_option(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position);
+        set_option(
+            event,
+            GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION,
+            &position,
+        );
         set_drag_options(event, surface, columns, rectangle);
         let Some(selection) = self.run_gesture(event) else {
             return false;
@@ -235,6 +258,7 @@ impl Terminal {
     pub fn selection_release(&mut self, point: Option<&GesturePoint>) {
         let event = self.gesture.release;
         if !point.is_some_and(|point| self.set_gesture_point(event, point)) {
+            // SAFETY: The release event is live and a null REF clears its optional grid reference.
             unsafe {
                 ghostty_selection_gesture_event_set(
                     event,
@@ -252,23 +276,28 @@ impl Terminal {
 
     pub fn select_all(&mut self) {
         let mut selection = GhosttySelection::default();
-        if unsafe { ghostty_terminal_select_all(self.raw, &mut selection) } == GHOSTTY_SUCCESS {
+        // SAFETY: self owns the terminal and selection is a live writable output.
+        if unsafe { ghostty_terminal_select_all(self.raw, &raw mut selection) } == GHOSTTY_SUCCESS {
             self.set_selection(Some(&selection));
         }
     }
 
     fn set_selection(&mut self, selection: Option<&GhosttySelection>) {
-        let value = selection.map_or(ptr::null(), |s| s as *const _ as *const c_void);
+        let value = selection.map_or(ptr::null(), |s| ptr::from_ref(s).cast());
+        // SAFETY: SELECTION takes a GhosttySelection pointer or null, and self owns the terminal.
         unsafe { ghostty_terminal_set(self.raw, GHOSTTY_TERMINAL_OPT_SELECTION, value) };
     }
 
     /// Plain text of the current selection, unwrapped and trimmed the way
     /// Ghostty copies to the clipboard.
     pub fn selection_text(&self) -> Option<String> {
-        let selection = self.get::<GhosttySelection>(GHOSTTY_TERMINAL_DATA_SELECTION)?;
+        // SAFETY: SELECTION outputs a GhosttySelection.
+        let selection = unsafe { self.get::<GhosttySelection>(GHOSTTY_TERMINAL_DATA_SELECTION) }?;
+        // SAFETY: The formatter borrows the live terminal and selection; option values stay live
+        // during calls, and the allocated buffer is read at its returned length and freed once.
         unsafe {
             let mut formatter: GhosttyFormatter = ptr::null_mut();
-            if ghostty_formatter_terminal_new(ptr::null(), &mut formatter, self.raw)
+            if ghostty_formatter_terminal_new(ptr::null(), &raw mut formatter, self.raw)
                 != GHOSTTY_SUCCESS
             {
                 return None;
@@ -278,26 +307,27 @@ impl Terminal {
             ghostty_formatter_set(
                 formatter,
                 GHOSTTY_FORMATTER_OPT_EMIT,
-                &emit as *const _ as *const c_void,
+                (&raw const emit).cast(),
             );
             ghostty_formatter_set(
                 formatter,
                 GHOSTTY_FORMATTER_OPT_UNWRAP,
-                &yes as *const _ as *const c_void,
+                (&raw const yes).cast(),
             );
             ghostty_formatter_set(
                 formatter,
                 GHOSTTY_FORMATTER_OPT_TRIM,
-                &yes as *const _ as *const c_void,
+                (&raw const yes).cast(),
             );
             ghostty_formatter_set(
                 formatter,
                 GHOSTTY_FORMATTER_OPT_SELECTION,
-                &selection as *const _ as *const c_void,
+                (&raw const selection).cast(),
             );
             let mut buf: *mut u8 = ptr::null_mut();
             let mut len = 0usize;
-            let result = ghostty_formatter_format_alloc(formatter, ptr::null(), &mut buf, &mut len);
+            let result =
+                ghostty_formatter_format_alloc(formatter, ptr::null(), &raw mut buf, &raw mut len);
             ghostty_formatter_free(formatter);
             if result != GHOSTTY_SUCCESS {
                 return None;

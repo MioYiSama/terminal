@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, Font, KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point, PromptLevel, Render, RenderImage, ScrollDelta,
-    ScrollEvent, SharedString, Subscription, Task, UTF16Selection, Window, actions, div, font,
-    prelude::*, px, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, Font, KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
+    PromptLevel, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Subscription, Task,
+    UTF16Selection, Window, actions, div, font, prelude::*, px, size,
 };
+use pty::PtySize;
 
 use crate::clipboard::{self, Content};
 use crate::element::TerminalElement;
@@ -86,6 +87,9 @@ pub struct TerminalView {
     frame: Frame,
     key_encoder: KeyEncoder,
     mouse_encoder: MouseEncoder,
+    /// Dropped before `pty`, so the reader thread sees the UI gone and stops
+    /// waiting on it while the pty closes.
+    _io: Task<()>,
     pty: Option<Pty>,
     focus_handle: FocusHandle,
     font_family: String,
@@ -129,25 +133,40 @@ pub struct TerminalView {
     /// Redraw for the next Kitty graphics animation frame.
     animation: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    _io: Task<()>,
 }
 
 impl TerminalView {
     /// A terminal running the shell in `cwd`, or the home directory. If
     /// `run` is given, the shell runs that file as if typed at its prompt,
     /// so its output stays on screen after it ends.
-    pub fn new(cwd: Option<&Path>, run: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        cwd: Option<&Path>,
+        run: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (cols, rows) = (80, 24);
         let mut terminal = Terminal::new(cols, rows);
         let settings = Settings::get(cx);
         let font_family = settings.font_family.clone();
         let font_size = settings.font_size();
-        terminal.set_colors(&theme::terminal_colors(settings.flavor(window.appearance())));
+        terminal.set_colors(&theme::terminal_colors(
+            settings.flavor(window.appearance()),
+        ));
 
-        let (pty, events) = match Pty::spawn(settings.shell(), cwd, cols, rows, 8, 16) {
+        // Cell pixels are a placeholder until the first layout resizes the pty.
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: cols * 8,
+            pixel_height: rows * 16,
+        };
+        let (pty, events) = match Pty::spawn(settings.shell(), cwd, size) {
             Ok((pty, events)) => (Some(pty), Some(events)),
             Err(err) => {
-                terminal.vt_write(format!("\x1b[31mfailed to start shell: {err}\x1b[0m\r\n").as_bytes());
+                terminal.vt_write(
+                    format!("\x1b[31mfailed to start shell: {err:#}\x1b[0m\r\n").as_bytes(),
+                );
                 (None, None)
             }
         };
@@ -196,8 +215,12 @@ impl TerminalView {
 
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
-            cx.on_focus(&focus_handle, window, |view, _, cx| view.focus_changed(true, cx)),
-            cx.on_blur(&focus_handle, window, |view, _, cx| view.focus_changed(false, cx)),
+            cx.on_focus(&focus_handle, window, |view, _, cx| {
+                view.focus_changed(true, cx);
+            }),
+            cx.on_blur(&focus_handle, window, |view, _, cx| {
+                view.focus_changed(false, cx);
+            }),
             cx.observe_global_in::<Settings>(window, Self::apply_settings),
             cx.observe_window_appearance(window, Self::apply_theme),
         ];
@@ -272,7 +295,10 @@ impl TerminalView {
     /// highlighted (hovered or dragged).
     pub fn scrollbar_thumb(&self) -> Option<(Bounds<Pixels>, bool)> {
         let thumb = self.layout?.scrollbar_thumb(self.scrollbar)?;
-        Some((thumb, self.scrollbar_hovered || self.scrollbar_drag.is_some()))
+        Some((
+            thumb,
+            self.scrollbar_hovered || self.scrollbar_drag.is_some(),
+        ))
     }
 
     /// Apply the grid size the element computed, resizing the terminal and
@@ -288,7 +314,7 @@ impl TerminalView {
         self.terminal
             .resize(layout.cols, layout.rows, cell_width, cell_height);
         if let Some(pty) = &self.pty {
-            pty.resize(layout.cols, layout.rows, cell_width as u16, cell_height as u16);
+            pty.resize(layout.pty_size());
         }
         self.flush_replies();
     }
@@ -322,9 +348,7 @@ impl TerminalView {
     /// while the link modifier is held, since finding them is a guess.
     fn link_at(&self, cell: Option<(u16, u16)>) -> Option<Link> {
         let (col, row) = cell?;
-        let text_links = self
-            .link_modifier
-            .then_some(|| self.pty.as_ref()?.foreground_cwd());
+        let text_links = self.link_modifier.then_some(|| self.cwd());
         links::link_at(&self.terminal, &self.frame, col, row, text_links)
     }
 
@@ -546,7 +570,11 @@ impl TerminalView {
     // ---- actions ----------------------------------------------------------
 
     fn copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.terminal.selection_text().filter(|text| !text.is_empty()) {
+        if let Some(text) = self
+            .terminal
+            .selection_text()
+            .filter(|text| !text.is_empty())
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -579,7 +607,7 @@ impl TerminalView {
             Ok(path) => {
                 let _ = this.update_in(cx, |view, window, cx| {
                     let text = view.shell().quote_paths(&[path]);
-                    view.paste_or_confirm(text, window, cx)
+                    view.paste_or_confirm(text, window, cx);
                 });
             }
             Err(err) => eprintln!("failed to save the clipboard image: {err}"),
@@ -615,7 +643,12 @@ impl TerminalView {
         .detach();
     }
 
-    fn paste_text(&mut self, text: &str, allow_unsafe: bool, cx: &mut Context<Self>) -> PasteOutcome {
+    fn paste_text(
+        &mut self,
+        text: &str,
+        allow_unsafe: bool,
+        cx: &mut Context<Self>,
+    ) -> PasteOutcome {
         let outcome = self.terminal.paste(text, allow_unsafe);
         match outcome {
             PasteOutcome::Written => {
@@ -673,12 +706,13 @@ impl TerminalView {
     /// outside the thumb jumps there and keeps dragging from the thumb's
     /// center.
     fn scrollbar_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(layout) = self.layout else { return false };
+        let Some(layout) = self.layout else {
+            return false;
+        };
         let Some(thumb) = layout.scrollbar_thumb(self.scrollbar) else {
             return false;
         };
-        if event.button != MouseButton::Left
-            || !layout.scrollbar_track().contains(&event.position)
+        if event.button != MouseButton::Left || !layout.scrollbar_track().contains(&event.position)
         {
             return false;
         }
@@ -713,7 +747,12 @@ impl TerminalView {
         if self.reports_mouse(event.modifiers.shift) {
             let button = keys::mouse_button(event.button);
             self.reported_button = Some(button);
-            self.report_mouse(MouseAction::Press, Some(button), event.position, &event.modifiers);
+            self.report_mouse(
+                MouseAction::Press,
+                Some(button),
+                event.position,
+                &event.modifiers,
+            );
             return;
         }
         if event.button != MouseButton::Left {
@@ -730,7 +769,12 @@ impl TerminalView {
 
     /// Registered window-wide by the element so drags keep working when the
     /// pointer leaves the terminal.
-    pub fn mouse_move(&mut self, event: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(layout) = self.layout else { return };
         self.pointer = Some(event.position);
         self.set_modifiers(event.modifiers, cx);
@@ -740,8 +784,8 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        let hovered = self.scrollbar.scrollable()
-            && layout.scrollbar_track().contains(&event.position);
+        let hovered =
+            self.scrollbar.scrollable() && layout.scrollbar_track().contains(&event.position);
         if hovered != self.scrollbar_hovered {
             self.scrollbar_hovered = hovered;
             cx.notify();
@@ -825,13 +869,20 @@ impl TerminalView {
         let button = keys::mouse_button(event.button);
         if self.reported_button == Some(button) {
             self.reported_button = None;
-            self.report_mouse(MouseAction::Release, Some(button), event.position, &event.modifiers);
+            self.report_mouse(
+                MouseAction::Release,
+                Some(button),
+                event.position,
+                &event.modifiers,
+            );
             return;
         }
         if self.selecting && event.button == MouseButton::Left {
             self.selecting = false;
             self.autoscroll = None;
-            let point = self.layout.map(|layout| layout.gesture_point(event.position));
+            let point = self
+                .layout
+                .map(|layout| layout.gesture_point(event.position));
             self.terminal.selection_release(point.as_ref());
             cx.notify();
         }
@@ -858,7 +909,12 @@ impl TerminalView {
             for (steps, positive, negative) in wheel {
                 let button = if steps > 0 { positive } else { negative };
                 for _ in 0..steps.unsigned_abs() {
-                    self.report_mouse(MouseAction::Press, Some(button), event.position, &event.modifiers);
+                    self.report_mouse(
+                        MouseAction::Press,
+                        Some(button),
+                        event.position,
+                        &event.modifiers,
+                    );
                 }
             }
             return;
@@ -869,8 +925,7 @@ impl TerminalView {
         }
         let count = lines.unsigned_abs() as usize;
         let up = lines > 0;
-        if self.terminal.alternate_screen() && self.terminal.dec_mode(MODE_ALTERNATE_SCROLL)
-        {
+        if self.terminal.alternate_screen() && self.terminal.dec_mode(MODE_ALTERNATE_SCROLL) {
             // Full-screen programs without mouse support (less, man) get
             // arrow keys instead.
             let input = keys::arrow(up);
@@ -914,7 +969,11 @@ impl EntityInputHandler for TerminalView {
         })
     }
 
-    fn marked_text_range(&self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
         let text = &self.composition.text;
         (!text.is_empty()).then(|| 0..utf16::len(text))
     }
@@ -999,7 +1058,10 @@ impl EntityInputHandler for TerminalView {
         let layout = self.layout?;
         let cursor = self.frame.cursor?;
         let origin = layout.cell_origin(cursor.x as f32 + range.start as f32, cursor.y as f32);
-        Some(Bounds::new(origin, size(layout.cell_width, layout.line_height)))
+        Some(Bounds::new(
+            origin,
+            size(layout.cell_width, layout.line_height),
+        ))
     }
 
     fn character_index_for_point(
@@ -1032,13 +1094,13 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(|view, _: &IncreaseFontSize, _, cx| {
-                view.change_font_size(view.font_size + px(1.), cx)
+                view.change_font_size(view.font_size + px(1.), cx);
             }))
             .on_action(cx.listener(|view, _: &DecreaseFontSize, _, cx| {
-                view.change_font_size(view.font_size - px(1.), cx)
+                view.change_font_size(view.font_size - px(1.), cx);
             }))
             .on_action(cx.listener(|view, _: &ResetFontSize, _, cx| {
-                view.change_font_size(view.base_font_size, cx)
+                view.change_font_size(view.base_font_size, cx);
             }))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
@@ -1076,7 +1138,7 @@ async fn yield_now() {
             Poll::Pending
         }
     })
-    .await
+    .await;
 }
 
 /// GPUI's element input handler with macOS press-and-hold disabled, so a held
@@ -1096,7 +1158,8 @@ impl gpui::InputHandler for TerminalInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<UTF16Selection> {
-        self.0.selected_text_range(ignore_disabled_input, window, cx)
+        self.0
+            .selected_text_range(ignore_disabled_input, window, cx)
     }
 
     fn marked_text_range(&mut self, window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
@@ -1110,7 +1173,8 @@ impl gpui::InputHandler for TerminalInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<String> {
-        self.0.text_for_range(range_utf16, adjusted_range, window, cx)
+        self.0
+            .text_for_range(range_utf16, adjusted_range, window, cx)
     }
 
     fn replace_text_in_range(
@@ -1120,7 +1184,8 @@ impl gpui::InputHandler for TerminalInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0.replace_text_in_range(replacement_range, text, window, cx)
+        self.0
+            .replace_text_in_range(replacement_range, text, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1131,12 +1196,17 @@ impl gpui::InputHandler for TerminalInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0
-            .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range, window, cx)
+        self.0.replace_and_mark_text_in_range(
+            range_utf16,
+            new_text,
+            new_selected_range,
+            window,
+            cx,
+        );
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
-        self.0.unmark_text(window, cx)
+        self.0.unmark_text(window, cx);
     }
 
     fn bounds_for_range(
