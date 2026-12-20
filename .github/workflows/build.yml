@@ -16,8 +16,36 @@ env:
   ZIG_VERSION: 0.17.1
 
 jobs:
+  # Pushing a release commit to master and then pushing its v* tag triggers
+  # two runs for the same commit. The tag push builds it anyway, so skip the
+  # branch build when a v* tag already points at the commit.
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.tag.outputs.build || 'true' }}
+    steps:
+      - name: Skip branch builds for tagged release commits
+        id: tag
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          tagged=$(git ls-remote --tags \
+            "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            'refs/tags/v*' |
+            awk -v sha="$GITHUB_SHA" '$1 == sha { found = 1 } END { print found ? "true" : "false" }')
+          if [[ "$tagged" == "true" ]]; then
+            echo "Commit $GITHUB_SHA is tagged v*; the tag push builds it." >&2
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: ${{ matrix.target }}
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -96,7 +124,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
