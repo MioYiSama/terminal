@@ -1721,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "ghostty-sys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bindgen",
 ]
@@ -3972,7 +3972,7 @@ dependencies = [
 
 [[package]]
 name = "pty"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "windows 0.61.3",
@@ -3980,7 +3980,7 @@ dependencies = [
 
 [[package]]
 name = "pty-session"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "pty",
@@ -4951,7 +4951,7 @@ dependencies = [
 
 [[package]]
 name = "terminal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "catppuccin",
  "dirs 7.0.0",
@@ -5447,7 +5447,7 @@ dependencies = [
 
 [[package]]
 name = "vt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ghostty-sys",
  "image",
