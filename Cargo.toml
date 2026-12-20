@@ -7,17 +7,17 @@ edition.workspace = true
 members = ["crates/ghostty-sys", "crates/pty", "crates/pty-session", "crates/vt"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 
 # Shared dependencies carry the feature baseline every consumer needs; members
 # add their own features on top.
 [workspace.dependencies]
-ghostty-sys = { version = "0.2.0", path = "crates/ghostty-sys" }
-pty = { version = "0.2.0", path = "crates/pty" }
-pty-session = { version = "0.2.0", path = "crates/pty-session" }
-vt = { version = "0.2.0", path = "crates/vt" }
+ghostty-sys = { version = "0.2.1", path = "crates/ghostty-sys" }
+pty = { version = "0.2.1", path = "crates/pty" }
+pty-session = { version = "0.2.1", path = "crates/pty-session" }
+vt = { version = "0.2.1", path = "crates/vt" }
 
 bindgen = "0.73"
 catppuccin = { version = "2.9.1", features = ["serde"] }
