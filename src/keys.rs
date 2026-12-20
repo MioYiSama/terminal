@@ -211,6 +211,23 @@ fn shifted_symbol(c: char) -> Option<char> {
     })
 }
 
+/// macOS word movement: Option+Left/Right sends the legacy Meta-b / Meta-f
+/// sequences, matching Terminal.app and Ghostty's default keybindings.
+pub fn word_move(keystroke: &Keystroke) -> Option<&'static [u8]> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let m = &keystroke.modifiers;
+    if !m.alt || m.shift || m.control || m.platform {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "left" => Some(b"\x1bb"),
+        "right" => Some(b"\x1bf"),
+        _ => None,
+    }
+}
+
 /// The arrow key `up` or down, unmodified, as alternate scroll sends it.
 pub fn arrow(up: bool) -> KeyInput<'static> {
     KeyInput {
@@ -261,5 +278,58 @@ pub fn mouse_button(button: gpui::MouseButton) -> MouseButton {
         gpui::MouseButton::Middle => MouseButton::Middle,
         gpui::MouseButton::Navigate(NavigationDirection::Back) => MouseButton::Eight,
         gpui::MouseButton::Navigate(NavigationDirection::Forward) => MouseButton::Nine,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keystroke(key: &str, modifiers: Modifiers) -> Keystroke {
+        Keystroke {
+            modifiers,
+            key: key.to_owned(),
+            key_char: None,
+        }
+    }
+
+    #[test]
+    fn option_arrows_move_by_word_on_macos() {
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let left = keystroke("left", alt);
+        let right = keystroke("right", alt);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(word_move(&left), Some(b"\x1bb".as_slice()));
+            assert_eq!(word_move(&right), Some(b"\x1bf".as_slice()));
+            for modifiers in [
+                Modifiers {
+                    alt: true,
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                Modifiers {
+                    alt: true,
+                    control: true,
+                    ..Modifiers::default()
+                },
+                Modifiers {
+                    alt: true,
+                    platform: true,
+                    ..Modifiers::default()
+                },
+            ] {
+                assert_eq!(word_move(&keystroke("left", modifiers)), None);
+            }
+            assert_eq!(word_move(&keystroke("b", alt)), None);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = right;
+            assert_eq!(word_move(&left), None);
+        }
     }
 }

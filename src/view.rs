@@ -533,6 +533,11 @@ impl TerminalView {
             self.paste_content(content, window, cx);
             return;
         }
+        if let Some(bytes) = keys::word_move(&event.keystroke) {
+            cx.stop_propagation();
+            self.send_user_input(bytes.to_vec(), cx);
+            return;
+        }
         let mut text = String::new();
         let Some(mut input) = keys::encodable(&event.keystroke, &mut text) else {
             // The text input system types it, or composes with it.
@@ -552,7 +557,7 @@ impl TerminalView {
         self.typed_key = None;
         // Releases only matter to programs using the Kitty keyboard protocol
         // with event reporting.
-        if !self.terminal.reports_key_releases() {
+        if !self.terminal.reports_key_releases() || keys::word_move(&event.keystroke).is_some() {
             return;
         }
         let mut text = String::new();
