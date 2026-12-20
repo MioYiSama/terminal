@@ -26,9 +26,10 @@ embed-resource = "3.0.12"
 fluent-bundle = "0.16.0"
 fluent-syntax = "0.12.0"
 futures = { version = "0.3", default-features = false, features = ["std"] }
-gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = [
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = [
   "font-kit",
+  "runtime_shaders",
   "wayland",
   "x11",
 ] }

@@ -389,9 +389,9 @@ pub fn paint(
         } else {
             // Filled strips clipped to the cell: a single tessellated union
             // also prevents the two diagonals in ╳ from double-blending.
-            path = PathBuilder::fill().with_style(PathStyle::Fill(
-                FillOptions::default().with_fill_rule(FillRule::NonZero),
-            ));
+            path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                fill_rule: FillRule::NonZero,
+            }));
             let wf = w as f32;
             let hf = h as f32;
             let offset = light as f32 * wf.hypot(hf) / (2. * hf);

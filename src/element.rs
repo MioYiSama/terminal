@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, DispatchPhase, Element, ElementId,
-    Entity, Focusable, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    IntoElement, LayoutId, MouseExitEvent, MouseMoveEvent, PaintQuad, Pixels, Point, RenderImage,
-    Rgba, ShapedLine, SharedString, Style, TextAlign, TextRun, UnderlineStyle, Window, fill,
-    outline, point, px, relative, size,
+    Entity, Focusable, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
+    MouseExitEvent, MouseMoveEvent, PaintQuad, Pixels, Point, RenderImage, Rgba, ShapedLine,
+    SharedString, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px,
+    relative, size,
 };
 
 use crate::box_drawing;
@@ -313,14 +313,6 @@ fn paint_images(images: &[ImageDraw], layer: ImageLayer, window: &mut Window) {
                 false,
             );
         });
-    }
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

@@ -22,7 +22,7 @@ mod utf16;
 mod view;
 mod workspace;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
@@ -112,9 +112,9 @@ fn bind_keys(cx: &mut App) {
 
 /// Open a terminal window whose shell starts in `cwd` (else the home
 /// directory) and, if given, runs the file `run`.
-fn open_terminal_window(cwd: Option<&Path>, run: Option<&Path>, cx: &mut App) {
+fn open_terminal_window(cwd: Option<PathBuf>, run: Option<PathBuf>, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(860.), px(540.)), cx);
-    let result = cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -123,11 +123,14 @@ fn open_terminal_window(cwd: Option<&Path>, run: Option<&Path>, cx: &mut App) {
             }),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Workspace::new(cwd, run, window, cx)),
+        move |window, cx| cx.new(|cx| Workspace::new(cwd.as_deref(), run.as_deref(), window, cx)),
     );
-    if let Err(err) = result {
-        eprintln!("failed to open window: {err}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(err) = opening.await {
+            eprintln!("failed to open window: {err}");
+        }
+    })
+    .detach();
 }
 
 /// Open a window for each file the system asks this app to open (Finder
@@ -144,9 +147,10 @@ fn open_files(urls: Vec<String>, cx: &mut App) -> bool {
             continue;
         };
         if path.is_dir() {
-            open_terminal_window(Some(&path), None, cx);
+            open_terminal_window(Some(path), None, cx);
         } else {
-            open_terminal_window(path.parent(), Some(&path), cx);
+            let parent = path.parent().map(Path::to_path_buf);
+            open_terminal_window(parent, Some(path), cx);
         }
         opened = true;
     }
@@ -171,7 +175,7 @@ fn open_or_activate<V: Render>(
     }
     let bounds = Bounds::centered(None, window_size, cx);
     let title = tr(cx, title_id);
-    let result = cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -181,11 +185,14 @@ fn open_or_activate<V: Render>(
             is_minimizable: false,
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| new(window, cx)),
+        move |window, cx| cx.new(|cx| new(window, cx)),
     );
-    if let Err(err) = result {
-        eprintln!("failed to open {title} window: {err}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(err) = opening.await {
+            eprintln!("failed to open {title} window: {err}");
+        }
+    })
+    .detach();
 }
 
 fn set_menus(cx: &mut App) {
